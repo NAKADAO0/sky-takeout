@@ -70,12 +70,27 @@ class CategoryPayload(BaseModel):
     name: str | None = Field(default=None)
     sort: int | None = Field(default=None)
     status: str | None = Field(default=None)
+    enabled: Any = Field(default=None)
 
 
 class CategoryCreatePayload(BaseModel):
     name: str = Field(...)
     sort: int = Field(default=0)
-    status: str = Field(default="enabled")
+    status: str | None = Field(default=None)
+    enabled: Any = Field(default=None)
+
+
+def _category_status(status: str | None, enabled: Any, default: str | None = None) -> str | None:
+    if status is not None and status not in VALID_CATEGORY_STATUS:
+        raise HTTPException(status_code=400, detail="VALIDATION_ERROR")
+    if enabled is not None:
+        if type(enabled) is not int or enabled not in (0, 1):
+            raise HTTPException(status_code=400, detail="VALIDATION_ERROR")
+        enabled_status = "enabled" if enabled == 1 else "disabled"
+        if status is not None and status != enabled_status:
+            raise HTTPException(status_code=400, detail="VALIDATION_ERROR")
+        return enabled_status
+    return status if status is not None else default
 
 
 def _conn():
@@ -113,24 +128,28 @@ def _row_to_category(row: sqlite3.Row) -> dict[str, Any]:
         "name": row["name"],
         "sort": row["sort"],
         "status": row["status"],
+        "enabled": int(row["enabled"]),
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
 
 
-def _write_audit(actor: dict[str, Any], action: str, target_type: str, target_id: str, result: str) -> None:
-    audit_mod = _audit_module()
-    writer = getattr(audit_mod, "write_audit", None)
-    if writer is None:
-        return
-    writer(
-        actor_user_id=actor["actor_user_id"],
-        actor_role=actor["actor_role"],
-        action=action,
-        target_type=target_type,
-        target_id=target_id,
-        result=result,
-    )
+def _write_audit(
+    actor: dict[str, Any], action: str, target_type: str, target_id: str, result: str,
+    *, conn: sqlite3.Connection | None = None,
+) -> None:
+    writer = _audit_module().write_audit
+    kwargs = {
+        "actor_user_id": actor["actor_user_id"],
+        "actor_role": actor["actor_role"],
+        "action": action,
+        "target_type": target_type,
+        "target_id": target_id,
+        "result": result,
+    }
+    if conn is not None:
+        kwargs["conn"] = conn
+    writer(**kwargs)
 
 
 @router.get("/merchants")
@@ -184,7 +203,7 @@ def review_merchant(
             )
             new_status = "rejected"
             new_reason = reject_reason
-    _write_audit(admin, "merchant.review", "merchant", str(merchant_id), "success")
+        _write_audit(admin, "merchant.review", "merchant", str(merchant_id), "success", conn=conn)
     return {"id": merchant_id, "review_status": new_status, "reject_reason": new_reason}
 
 
@@ -204,7 +223,7 @@ def toggle_merchant(
             "UPDATE merchants SET enabled = ?, updated_at = ? WHERE id = ?",
             (new_enabled, db_mod.now_iso(), merchant_id),
         )
-    _write_audit(admin, "merchant.toggle", "merchant", str(merchant_id), "success")
+        _write_audit(admin, "merchant.toggle", "merchant", str(merchant_id), "success", conn=conn)
     return {"id": merchant_id, "enabled": new_enabled}
 
 
@@ -230,9 +249,7 @@ def create_category(
     name = payload.name
     if not isinstance(name, str) or not name.strip():
         raise HTTPException(status_code=400, detail="VALIDATION_ERROR")
-    status = payload.status
-    if status not in VALID_CATEGORY_STATUS:
-        raise HTTPException(status_code=400, detail="VALIDATION_ERROR")
+    status = _category_status(payload.status, payload.enabled, default="enabled")
     sort_value = payload.sort
     if not isinstance(sort_value, int):
         raise HTTPException(status_code=400, detail="VALIDATION_ERROR")
@@ -249,8 +266,8 @@ def create_category(
             (name, sort_value, status, int(status == "enabled"), now, now),
         )
         category_id = cursor.lastrowid
-    _write_audit(admin, "category.create", "category", str(category_id), "success")
-    return {"id": category_id, "name": name, "sort": sort_value, "status": status}
+        _write_audit(admin, "category.create", "category", str(category_id), "success", conn=conn)
+    return {"id": category_id, "name": name, "sort": sort_value, "status": status, "enabled": int(status == "enabled")}
 
 
 @router.patch("/categories/{category_id}")
@@ -274,10 +291,8 @@ def patch_category(
             raise HTTPException(status_code=400, detail="VALIDATION_ERROR")
         updates.append("sort = ?")
         params.append(sort_value)
-    status = payload.status
+    status = _category_status(payload.status, payload.enabled)
     if status is not None:
-        if status not in VALID_CATEGORY_STATUS:
-            raise HTTPException(status_code=400, detail="VALIDATION_ERROR")
         updates.append("status = ?")
         params.append(status)
     if not updates:
@@ -307,7 +322,7 @@ def patch_category(
             ),
         )
         refreshed = conn.execute("SELECT * FROM categories WHERE id = ?", (category_id,)).fetchone()
-    _write_audit(admin, "category.update", "category", str(category_id), "success")
+        _write_audit(admin, "category.update", "category", str(category_id), "success", conn=conn)
     return _row_to_category(refreshed)
 
 
