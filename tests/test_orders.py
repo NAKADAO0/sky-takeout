@@ -1581,3 +1581,45 @@ def test_payment_service_auth_and_timeout_wrapper(tmp_path, monkeypatch):
         payment_service.pay_order(actor, order_id, {"result": "success"})
     assert exc410.value.status_code == 410
 
+
+def test_payment_nested_savepoint_and_cancel_refund_locked(tmp_path, monkeypatch):
+    conn, _uid, oid = _create_order_for_customer(tmp_path, monkeypatch)
+    try:
+        # 外部已开启事务，触发 simulate_pay 与 cancel_order 的 SAVEPOINT 分支
+        conn.execute("BEGIN IMMEDIATE")
+        assert payment_service.simulate_pay(999999, "success", conn=conn)["outcome"] == "not_found"
+        assert payment_service.simulate_pay(oid, "failed", conn=conn)["outcome"] == "failed"
+        assert payment_service.simulate_pay(oid, "success", conn=conn)["outcome"] == "success"
+        assert payment_service.simulate_pay(oid, "success", conn=conn)["outcome"] == "conflict"
+        assert payment_service.cancel_order(999999, conn=conn)["outcome"] == "not_found"
+        assert payment_service.cancel_order(oid, conn=conn)["outcome"] == "success"
+        assert payment_service.cancel_order(oid, conn=conn)["outcome"] == "state_invalid"
+        conn.rollback()
+
+        # 直接覆盖 _cancel_refund_locked 全部返回路径
+        now = db.now_iso()
+        assert payment_service._cancel_refund_locked(conn, 999999, now) is False
+        assert payment_service._cancel_refund_locked(conn, oid, now, cancel_reason="用户取消") is True
+        assert payment_service._cancel_refund_locked(conn, oid, now) is False
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_admin_category_status_and_cart_edges(tmp_path, monkeypatch):
+    from fastapi import HTTPException
+    from app.routers import admin as admin_router
+
+    assert admin_router._category_status("enabled", None) == "enabled"
+    assert admin_router._category_status(None, 1) == "enabled"
+    assert admin_router._category_status(None, 0) == "disabled"
+    assert admin_router._category_status("enabled", 1) == "enabled"
+    for bad_status, bad_enabled in [
+        ("bad", None),
+        (None, 2),
+        (None, True),
+        ("enabled", 0),
+    ]:
+        with pytest.raises(HTTPException) as exc:
+            admin_router._category_status(bad_status, bad_enabled)
+        assert exc.value.status_code == 400
