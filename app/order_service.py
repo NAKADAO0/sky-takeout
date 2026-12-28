@@ -251,14 +251,31 @@ def _insert_order(conn: Any, user_id: int, payload: dict[str, Any], now: str) ->
 def create_order(conn: Any, user_id: int, payload: dict[str, Any]) -> dict[str, Any]:
     """下单：原子校验、快照冻结、清空该店购物车，失败零落库。"""
     _validate_order_input(payload.get("address"), payload.get("contact"), payload.get("idempotency_key"))
-    try:
-        store_id = int(payload["store_id"])
-        if isinstance(payload["store_id"], bool) or store_id <= 0:
-            raise ValueError("invalid store_id")
-    except (KeyError, TypeError, ValueError, OverflowError):
-        raise validation_error("店铺参数非法")
+    key = str(payload["idempotency_key"]).strip()
+    duplicate = conn.execute(
+        "SELECT id FROM orders WHERE idempotency_key = ?", (key,)
+    ).fetchone()
+    if duplicate is not None:
+        raise conflict("幂等键重复提交")
+    stores = conn.execute(
+        "SELECT DISTINCT store_id FROM cart_items WHERE user_id = ?", (user_id,)
+    ).fetchall()
+    if not stores:
+        raise validation_error("购物车为空")
+    if len(stores) != 1:
+        raise validation_error("购物车包含多个店铺")
+    store_id = int(stores[0][0])
+    if payload.get("store_id") is not None:
+        try:
+            supplied = payload["store_id"]
+            if isinstance(supplied, bool) or int(supplied) != store_id:
+                raise ValueError("invalid store_id")
+        except (TypeError, ValueError, OverflowError):
+            raise validation_error("店铺参数非法")
+    normalized = dict(payload)
+    normalized["store_id"] = store_id
     now = now_iso()
-    order_id, _ = _insert_order(conn, user_id, dict(payload), now)
+    order_id, _ = _insert_order(conn, user_id, normalized, now)
     order = _fetch_order(conn, order_id)
     if order is None:
         raise not_found()
