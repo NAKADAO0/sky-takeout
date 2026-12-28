@@ -144,7 +144,9 @@ def _check_security_ast(rel_path: str, tree: ast.AST, issues: list[_Issue]) -> N
             callee = _name_of(node.func)
             if callee.rsplit(".", 1)[-1] in CONN_FUNCS and callee.endswith("connect"):
                 if "db.py" not in rel_path:
-                    issues.append(_Issue(rel_path, node.lineno, CONNECT_OUTSIDE_DB_FLAG, "app/db.py 之外调用 sqlite3.connect"))
+                    issues.append(
+                        _Issue(rel_path, node.lineno, CONNECT_OUTSIDE_DB_FLAG, "app/db.py 之外调用 sqlite3.connect")
+                    )
             if callee in FORBIDDEN_CALLS:
                 issues.append(_Issue(rel_path, node.lineno, SKIP_FLAG, f"禁止调用 {callee}"))
             if _is_sql_method(callee) and node.args and _sql_is_dynamic(node.args[0]):
@@ -165,7 +167,11 @@ def _check_security_ast(rel_path: str, tree: ast.AST, issues: list[_Issue]) -> N
                 only = body[0]
                 if isinstance(only, ast.Pass):
                     issues.append(_Issue(rel_path, node.lineno, BARE_PASS_FLAG, "函数体仅含 pass 占位"))
-                elif isinstance(only, ast.Expr) and isinstance(only.value, ast.Constant) and only.value.value is Ellipsis:
+                elif (
+                    isinstance(only, ast.Expr)
+                    and isinstance(only.value, ast.Constant)
+                    and only.value.value is Ellipsis
+                ):
                     issues.append(_Issue(rel_path, node.lineno, BARE_PASS_FLAG, "函数体仅含 ... 占位"))
 
     for name in sorted(imported_names):
@@ -244,7 +250,13 @@ def _scan(mode: str) -> tuple[list[_Issue], list[str]]:
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if len(args) != 1 or args[0] not in VALID_MODES:
-        payload = {"mode": None, "scanned_files": 0, "issues": [], "issue_count": 0, "error": "usage: static_check.py <security|tests>"}
+        payload = {
+            "mode": None,
+            "scanned_files": 0,
+            "issues": [],
+            "issue_count": 0,
+            "error": "usage: static_check.py <security|tests>",
+        }
         print(json.dumps(payload, ensure_ascii=False))
         return 2
 

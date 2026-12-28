@@ -151,7 +151,9 @@ def _transition(client: TestClient, token: str, order_id: int, action: str, reas
     )
 
 
-def _seed_paid_pending_accept(client: TestClient, cust_key: str = "customer1", dish_index: int = 0) -> tuple[int, int, int]:
+def _seed_paid_pending_accept(
+    client: TestClient, cust_key: str = "customer1", dish_index: int = 0
+) -> tuple[int, int, int]:
     """构造 pending_accept 订单，返回 (order_id, store_id, dish_id)。"""
     token = login(client, cust_key)
     store_id = _store_id_by_name(client, "示例") if _has_named(client, "示例") else _first_store(client)
@@ -219,8 +221,9 @@ def test_ac_arch_03_1(tmp_path):
         text=True,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert '"issue_count": 0' in proc.stdout.replace(" ", "") or '"issue_count":0' in proc.stdout.replace(" ", ""), proc.stdout
-    assert '"issues": []' in proc.stdout.replace("\n", "").replace(" ", "") or '"issues":[]' in proc.stdout.replace(" ", ""), proc.stdout
+    compact = proc.stdout.replace("\n", "").replace(" ", "")
+    assert '"issue_count":0' in compact, proc.stdout
+    assert '"issues":[]' in compact, proc.stdout
 
     import json
     from pathlib import Path
@@ -809,7 +812,10 @@ def test_ac_cust_08_2(qa_client):
     cancel_resp = client.post(f"/api/v1/orders/{order_id}/cancel", headers=auth_header(token), json={})
     assert cancel_resp.status_code == 400, cancel_resp.text
     detail = cancel_resp.json()
-    assert str(detail.get("code", detail.get("detail", ""))) in ("STATE_INVALID",) or "STATE_INVALID" in str(detail), detail
+    assert (
+        str(detail.get("code", detail.get("detail", ""))) in ("STATE_INVALID",)
+        or "STATE_INVALID" in str(detail)
+    ), detail
     assert _order_status(order_id) == "accepted"
     after_pay = _one("SELECT status FROM payments WHERE order_id = ? AND status = 'success'", (order_id,))
     assert after_pay is not None
@@ -972,7 +978,9 @@ def test_ac_merch_01_1(qa_client):
     store_resp = client.get("/api/v1/merchant/store", headers=auth_header(merchant))
     assert store_resp.status_code == 200, store_resp.text
     store_body = store_resp.json()
-    store_id = int(store_body["id"] if isinstance(store_body, dict) and "id" in store_body else store_body["store"]["id"])
+    store_id = int(
+        store_body["id"] if isinstance(store_body, dict) and "id" in store_body else store_body["store"]["id"]
+    )
     patch = client.patch(
         "/api/v1/merchant/store",
         headers=auth_header(merchant),
@@ -1055,7 +1063,9 @@ def test_ac_merch_05_1(qa_client):
     store_resp = client.get("/api/v1/merchant/store", headers=auth_header(merchant))
     assert store_resp.status_code == 200, store_resp.text
     store_body = store_resp.json()
-    store_id = int(store_body["id"] if isinstance(store_body, dict) and "id" in store_body else store_body["store"]["id"])
+    store_id = int(
+        store_body["id"] if isinstance(store_body, dict) and "id" in store_body else store_body["store"]["id"]
+    )
     token = login(client, "customer1")
 
     dish_a = client.post(
@@ -1202,12 +1212,14 @@ def test_ac_db_02_1(qa_client):
         ),
         (
             "INSERT INTO orders (order_no, user_id, store_id, address, contact, total_amount, status, "
-            "idempotency_key, pay_expire_at, created_at, updated_at) VALUES (?, ?, ?, 'a', 'b', 1, 'pending_pay', ?, ?, ?, ?)",
+            "idempotency_key, pay_expire_at, created_at, updated_at) "
+            "VALUES (?, ?, ?, 'a', 'b', 1, 'pending_pay', ?, ?, ?, ?)",
             (str(order_row["order_no"]), 1, store_id, f"dup-no-{os.urandom(3).hex()}", "t", "t", "t"),
         ),
         (
             "INSERT INTO orders (order_no, user_id, store_id, address, contact, total_amount, status, "
-            "idempotency_key, pay_expire_at, created_at, updated_at) VALUES (?, ?, ?, 'a', 'b', 1, 'pending_pay', ?, ?, ?, ?)",
+            "idempotency_key, pay_expire_at, created_at, updated_at) "
+            "VALUES (?, ?, ?, 'a', 'b', 1, 'pending_pay', ?, ?, ?, ?)",
             (f"SO-{os.urandom(5).hex()}", 1, store_id, key, "t", "t", "t"),
         ),
     ]
@@ -1225,9 +1237,17 @@ def test_ac_db_02_1(qa_client):
         try:
             with pytest.raises(sqlite3.IntegrityError):
                 conn.execute(
-                    "INSERT INTO payments (payment_no, order_id, amount, status, idempotency_key, created_at, updated_at) "
+                    "INSERT INTO payments "
+                    "(payment_no, order_id, amount, status, idempotency_key, created_at, updated_at) "
                     "VALUES (?, ?, ?, 'success', ?, ?, ?)",
-                    (f"PAY-{os.urandom(4).hex()}", int(pay_row["order_id"]), 1, str(pay_row["idempotency_key"]), "t", "t"),
+                    (
+                        f"PAY-{os.urandom(4).hex()}",
+                        int(pay_row["order_id"]),
+                        1,
+                        str(pay_row["idempotency_key"]),
+                        "t",
+                        "t",
+                    ),
                 )
         finally:
             conn.close()
@@ -1240,9 +1260,17 @@ def test_ac_db_02_1(qa_client):
         try:
             with pytest.raises(sqlite3.IntegrityError):
                 conn.execute(
-                    "INSERT INTO payments (payment_no, order_id, amount, status, idempotency_key, created_at, updated_at) "
+                    "INSERT INTO payments "
+                    "(payment_no, order_id, amount, status, idempotency_key, created_at, updated_at) "
                     "VALUES (?, ?, ?, 'success', ?, ?, ?)",
-                    (f"PAY-{os.urandom(4).hex()}", int(pay_row["order_id"]), 1, str(pay_row["idempotency_key"]), "t", "t"),
+                    (
+                        f"PAY-{os.urandom(4).hex()}",
+                        int(pay_row["order_id"]),
+                        1,
+                        str(pay_row["idempotency_key"]),
+                        "t",
+                        "t",
+                    ),
                 )
         finally:
             conn.close()

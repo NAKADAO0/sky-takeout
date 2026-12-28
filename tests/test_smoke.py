@@ -805,7 +805,11 @@ def test_ac_smoke_scen_10_persistence_after_reconnect(qa_client_factory):
 
     order_row_after = _order_row(Path(db_path), order_id)
     for field in ("order_no", "user_id", "store_id", "total_amount", "status", "idempotency_key", "created_at"):
-        assert order_row_after[field] == order_row_before[field], (field, order_row_after[field], order_row_before[field])
+        assert order_row_after[field] == order_row_before[field], (
+            field,
+            order_row_after[field],
+            order_row_before[field],
+        )
 
     items_before = _db_snapshot(Path(db_path), ("order_items",))
     assert items_before["order_items"] > 0, "订单明细快照为空"
