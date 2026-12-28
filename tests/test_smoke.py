@@ -1100,3 +1100,45 @@ def test_ac_gate_06_1():
                 except subprocess.TimeoutExpired:
                     process.kill()
                     process.wait(timeout=10)
+
+
+# Studio 冒烟门禁名称映射别名（对应 execution_core.py 的 test_scen_XX 匹配规则）
+def test_scen_01_health_and_index(qa_client: TestClient):
+    test_ac_smoke_scen_01_health_and_index(qa_client)
+
+
+def test_scen_02_customer_full_loop(qa_client: TestClient):
+    test_ac_smoke_scen_02_customer_full_loop(qa_client)
+
+
+def test_scen_03_order_validation_no_write(qa_client: TestClient):
+    test_ac_smoke_scen_03_order_validation_no_write(qa_client)
+
+
+def test_scen_04_merchant_flow_and_isolation(qa_client: TestClient):
+    test_ac_smoke_scen_04_merchant_flow_and_isolation(qa_client)
+
+
+def test_scen_05_payment_idempotency(qa_client: TestClient):
+    test_ac_smoke_scen_05_payment_idempotency(qa_client)
+
+
+def test_scen_06_state_machine_rejects(qa_client: TestClient):
+    test_ac_smoke_scen_06_state_machine_rejects(qa_client)
+
+
+def test_scen_07_authz_isolation(qa_client: TestClient):
+    test_ac_smoke_scen_07_authz_isolation(qa_client)
+
+
+def test_scen_08_off_sale_dish_rejected(qa_client: TestClient):
+    test_ac_smoke_scen_08_off_sale_dish_rejected(qa_client)
+
+
+def test_scen_09_admin_review_and_toggle(qa_client: TestClient):
+    test_ac_smoke_scen_09_admin_review_and_toggle(qa_client)
+
+
+def test_scen_10_persistence_after_reconnect(qa_client_factory):
+    test_ac_smoke_scen_10_persistence_after_reconnect(qa_client_factory)
+
