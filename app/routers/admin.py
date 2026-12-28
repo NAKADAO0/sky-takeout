@@ -40,7 +40,7 @@ def _require_admin(request: Request) -> dict[str, Any]:
             if digits:
                 target_id = digits
         _write_audit(identity, "auth.access", "merchant", target_id, "denied")
-        raise HTTPException(status_code=403, detail="FORBIDDEN")
+        raise HTTPException(status_code=403, detail={"code": "FORBIDDEN", "detail": "FORBIDDEN"})
     return identity
 
 
