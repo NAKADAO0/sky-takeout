@@ -1177,8 +1177,8 @@ def test_ac_ui_01_1():
         )
         try:
             _wait_ready(base_url)
-            with urllib.request.urlopen(base_url + "/api/v1/stores", timeout=10) as resp:
-                body = _json.loads(resp.read().decode("utf-8"))
+            with urllib.request.urlopen(base_url + "/api/v1/stores", timeout=10) as http_resp:
+                body = _json.loads(http_resp.read().decode("utf-8"))
             stores = body.get("items", [])
             assert stores, f"公开店铺列表为空: {body!r}"
             store_id = stores[0]["id"]
@@ -1273,9 +1273,9 @@ def test_ac_ui_02_1():
                     data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
                 req = urllib.request.Request(base_url + path, data=data, headers=headers, method=method)
                 try:
-                    with urllib.request.urlopen(req, timeout=10) as resp:
-                        body = resp.read().decode("utf-8")
-                        return resp.status, (json.loads(body) if body else None)
+                    with urllib.request.urlopen(req, timeout=10) as http_resp2:
+                        body = http_resp2.read().decode("utf-8")
+                        return http_resp2.status, (json.loads(body) if body else None)
                 except urllib.error.HTTPError as exc:
                     body = exc.read().decode("utf-8", errors="replace")
                     raise AssertionError(f"{method} {path} -> {exc.code}: {body}") from exc
