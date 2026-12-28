@@ -293,16 +293,16 @@ def test_ac_gate_05_1(tmp_path):
 import os
 import re
 
-items = {}
+items_map = {}
 reports = []
 pattern = re.compile(r"(?i)scen[-_ ]?0*(10|[1-9])(?![0-9])")
 
 
-def pytest_collection_modifyitems(session, config, collected_items):
-    for item in collected_items:
+def pytest_collection_modifyitems(session, config, items):
+    for item in items:
         labels = [item.nodeid, getattr(item.obj, "__doc__", "") or ""]
         labels.extend(str(marker) for marker in item.iter_markers())
-        items[item.nodeid] = sorted({int(n) for n in pattern.findall(" ".join(labels))})
+        items_map[item.nodeid] = sorted({int(n) for n in pattern.findall(" ".join(labels))})
 
 
 def pytest_runtest_logreport(report):
@@ -316,7 +316,7 @@ def pytest_runtest_logreport(report):
 
 def pytest_sessionfinish(session, exitstatus):
     with open(os.environ["SMOKE_GATE_REPORT"], "w", encoding="utf-8") as output:
-        json.dump({"items": items, "reports": reports}, output)
+        json.dump({"items": items_map, "reports": reports}, output)
 ''',
         encoding="utf-8",
     )
@@ -331,7 +331,7 @@ def pytest_sessionfinish(session, exitstatus):
     env.pop("PYTEST_PLUGINS", None)
     env.pop("LIVE_HTTP_BASE_URL", None)
     proc = subprocess.run(
-        [sys.executable, "-m", "pytest", "-p", "smoke_gate_plugin", "tests/test_smoke.py"],
+        [sys.executable, "-m", "pytest", "-p", "smoke_gate_plugin", "-k", "scen", "tests/test_smoke.py"],
         cwd=str(REPO_ROOT),
         env=env,
         capture_output=True,

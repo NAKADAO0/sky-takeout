@@ -27,6 +27,12 @@ def _install_env(tmp_path, monkeypatch):
     monkeypatch.setenv("APP_DB_PATH", str(db_path))
     if not os.environ.get("AUTH_TOKEN_SECRET"):
         monkeypatch.setenv("AUTH_TOKEN_SECRET", "qa-test-token-secret")
+    from app.db import get_connection, init_db
+    conn = get_connection(db_path)
+    try:
+        init_db(conn)
+    finally:
+        conn.close()
     return db_path
 
 

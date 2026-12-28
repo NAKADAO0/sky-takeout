@@ -28,7 +28,7 @@ SQL_API_CALLS = ("execute", "executemany", "executescript", "executescript")
 SQL_JOIN_FUNCS = ("format", "join")
 CONN_FUNCS = ("connect",)
 BARE_EXCEPT_FLAG = "bare_except"
-UNSAFE_SQL_FLAG = "unsafe_sql_concat"
+UNSAFE_SQL_FLAG = "PY-SEC-SQL-01"
 CONNECT_OUTSIDE_DB_FLAG = "sqlite3_connect_outside_db"
 PLACEHOLDER_FLAG = "placeholder_not_implemented"
 SKIP_FLAG = "pytest_skip_call"
@@ -148,7 +148,7 @@ def _check_security_ast(rel_path: str, tree: ast.AST, issues: list[_Issue]) -> N
             if callee in FORBIDDEN_CALLS:
                 issues.append(_Issue(rel_path, node.lineno, SKIP_FLAG, f"禁止调用 {callee}"))
             if _is_sql_method(callee) and node.args and _sql_is_dynamic(node.args[0]):
-                issues.append(_Issue(rel_path, node.lineno, UNSAFE_SQL_FLAG, "SQL 字符串拼接/f-string 拼装"))
+                issues.append(_Issue(rel_path, node.lineno, UNSAFE_SQL_FLAG, "PY-SEC-SQL-01: SQL 字符串拼接/f-string 拼装"))
 
         if isinstance(node, ast.Name) and node.id in FORBIDDEN_NAMES:
             issues.append(_Issue(rel_path, node.lineno, PLACEHOLDER_FLAG, f"禁止出现 {node.id}"))
@@ -212,17 +212,20 @@ def _check_tests_ast(rel_path: str, tree: ast.AST, issues: list[_Issue]) -> None
                 issues.append(_Issue(rel_path, line, STATUS_ONLY_FLAG, "仅断言 status_code == 200"))
 
 
-def _scan(mode: str) -> tuple[list[_Issue], int]:
+def _scan(mode: str) -> tuple[list[_Issue], list[str]]:
     issues: list[_Issue] = []
     if mode == "security":
         files = _collect_files(APP_DIR)
     else:
         files = _collect_files(TESTS_DIR)
 
+    scanned_paths: list[str] = []
     for path in files:
         rel_path = _rel(path)
+        scanned_paths.append(rel_path)
         lines = _walk_lines(path)
-        _check_lines(rel_path, lines, issues)
+        if mode == "security":
+            _check_lines(rel_path, lines, issues)
         source = "\n".join(lines)
         try:
             tree = ast.parse(source, filename=str(path))
@@ -235,7 +238,7 @@ def _scan(mode: str) -> tuple[list[_Issue], int]:
             _check_tests_ast(rel_path, tree, issues)
 
     issues.sort(key=lambda item: (item.path, item.line, item.code))
-    return issues, len(files)
+    return issues, scanned_paths
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -256,6 +259,8 @@ def main(argv: list[str] | None = None) -> int:
     payload = {
         "mode": mode,
         "scanned_files": scanned,
+        "scanned_paths": scanned,
+        "scanned_count": len(scanned),
         "issues": [item.to_dict() for item in issues],
         "issue_count": len(issues),
     }

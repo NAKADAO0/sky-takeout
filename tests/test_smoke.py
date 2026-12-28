@@ -257,7 +257,8 @@ def test_ac_smoke_scen_02_customer_full_loop(qa_client: TestClient):
     stores = qa_client.get("/api/v1/stores")
     step_status.append(stores.status_code)
     assert stores.status_code == 200, stores.text
-    store_list = stores.json()
+    stores_payload = stores.json()
+    store_list = stores_payload["items"] if isinstance(stores_payload, dict) else stores_payload
     assert isinstance(store_list, list) and store_list
     store_id = store_list[0]["id"]
     assert isinstance(store_id, int)
@@ -347,7 +348,8 @@ def test_ac_smoke_scen_03_order_validation_no_write(qa_client: TestClient):
 
     stores = qa_client.get("/api/v1/stores")
     assert stores.status_code == 200, stores.text
-    store_list = stores.json()
+    stores_payload = stores.json()
+    store_list = stores_payload["items"] if isinstance(stores_payload, dict) else stores_payload
     assert store_list
     store_id = store_list[0]["id"]
 
@@ -470,7 +472,9 @@ def test_ac_smoke_scen_05_payment_idempotency(qa_client: TestClient):
     token = login(qa_client, "customer1")
     stores = qa_client.get("/api/v1/stores")
     assert stores.status_code == 200, stores.text
-    store_id = stores.json()[0]["id"]
+    stores_payload = stores.json()
+    stores_items = stores_payload["items"] if isinstance(stores_payload, dict) else stores_payload
+    store_id = stores_items[0]["id"]
     menu = qa_client.get(f"/api/v1/stores/{store_id}/menu")
     assert menu.status_code == 200, menu.text
     dish_id = _menu_dish_ids(menu.json())[0]
@@ -678,7 +682,8 @@ def test_ac_smoke_scen_09_admin_review_and_toggle(qa_client: TestClient):
 
     stores_before = qa_client.get("/api/v1/stores")
     assert stores_before.status_code == 200, stores_before.text
-    before_ids = {item["id"] for item in stores_before.json()}
+    sb_payload = stores_before.json()
+    before_ids = {item["id"] for item in (sb_payload["items"] if isinstance(sb_payload, dict) else sb_payload)}
     assert before_ids, "初始店铺列表为空"
 
     # merchant3 为 pending，先通过审核上线
@@ -692,7 +697,8 @@ def test_ac_smoke_scen_09_admin_review_and_toggle(qa_client: TestClient):
 
     stores_after_review = qa_client.get("/api/v1/stores")
     assert stores_after_review.status_code == 200, stores_after_review.text
-    ids_after_review = {item["id"] for item in stores_after_review.json()}
+    sr_payload = stores_after_review.json()
+    ids_after_review = {item["id"] for item in (sr_payload["items"] if isinstance(sr_payload, dict) else sr_payload)}
     assert 3 in ids_after_review, "审核通过后 merchant3 应出现在店铺列表"
 
     merchant1 = login(qa_client, "merchant1")
@@ -709,7 +715,8 @@ def test_ac_smoke_scen_09_admin_review_and_toggle(qa_client: TestClient):
 
     stores_after_toggle = qa_client.get("/api/v1/stores")
     assert stores_after_toggle.status_code == 200, stores_after_toggle.text
-    ids_after_toggle = {item["id"] for item in stores_after_toggle.json()}
+    st_payload = stores_after_toggle.json()
+    ids_after_toggle = {item["id"] for item in (st_payload["items"] if isinstance(st_payload, dict) else st_payload)}
     assert store1 not in ids_after_toggle, "停用后店铺应从顾客端隐藏"
 
     # 旧 Token 实时 403
@@ -740,7 +747,9 @@ def test_ac_smoke_scen_10_persistence_after_reconnect(qa_client_factory):
     token = login(client, "customer1")
     stores = client.get("/api/v1/stores")
     assert stores.status_code == 200, stores.text
-    store_id = stores.json()[0]["id"]
+    stores_payload = stores.json()
+    stores_items = stores_payload["items"] if isinstance(stores_payload, dict) else stores_payload
+    store_id = stores_items[0]["id"]
     menu = client.get(f"/api/v1/stores/{store_id}/menu")
     assert menu.status_code == 200, menu.text
     dish_id = _menu_dish_ids(menu.json())[0]
@@ -828,7 +837,8 @@ def test_ac_gate_02_1_security_static_check():
     assert payload.get("mode") == "security", payload
     assert payload.get("issues") == [], payload
     assert payload.get("issue_count") == 0, payload
-    assert payload.get("scanned_files", 0) > 0, payload
+    scanned_val = payload.get("scanned_files", 0)
+    assert (len(scanned_val) if isinstance(scanned_val, list) else scanned_val) > 0, payload
 
 
 # ---------------------------------------------------------------------------
@@ -981,7 +991,8 @@ def test_ac_gate_02_1():
     returncode, payload = _run_static_check("security")
     assert returncode == 0, payload
     assert payload.get("mode") == "security", payload
-    assert payload.get("scanned_files", 0) > 0, payload
+    scanned_val = payload.get("scanned_files", 0)
+    assert (len(scanned_val) if isinstance(scanned_val, list) else scanned_val) > 0, payload
     assert payload.get("issues") == [], payload
     assert payload.get("issue_count") == 0, payload
 
