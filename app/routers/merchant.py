@@ -53,11 +53,7 @@ def _conn() -> sqlite3.Connection:
 
 def _merchant_actor(request: Request) -> dict[str, Any]:
     """鉴权后返回商家 actor 上下文（含实时校验的 merchant_id）。"""
-    actor = _auth.get_current_actor(request)
-    if actor.get("actor_role") != "merchant":
-        _write_audit(actor, "merchant.access", "endpoint", request.url.path, "denied")
-        raise _error(403, "FORBIDDEN", "仅商家可访问")
-    return actor
+    return _auth.require_merchant(request)
 
 
 def _write_audit(
@@ -246,7 +242,7 @@ def patch_store(payload: StorePatchPayload, request: Request) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 @router.get("/merchant/dishes")
-def list_dishes(request: Request) -> list[dict[str, Any]]:
+def list_dishes(request: Request) -> dict[str, Any]:
     """列出本店全部菜品（含已下架，MERCH-02）。"""
     actor = _merchant_actor(request)
     merchant_id = int(actor["merchant_id"])
@@ -255,7 +251,7 @@ def list_dishes(request: Request) -> list[dict[str, Any]]:
         "SELECT * FROM dishes WHERE store_id = ? ORDER BY id",
         (merchant_id,),
     ).fetchall()
-    return [_row_to_dish(row) for row in rows]
+    return {"items": [_row_to_dish(row) for row in rows]}
 
 
 @router.post("/merchant/dishes")
@@ -348,6 +344,7 @@ def patch_dish(dish_id: int, payload: DishPatchPayload, request: Request) -> dic
         if target is None:
             raise _error(404, "NOT_FOUND", "菜品不存在")
         if int(target["store_id"]) != merchant_id:
+            tx.rollback()
             _write_audit(actor, "merchant.dish.update", "dish", str(dish_pk), "denied")
             raise _error(403, "FORBIDDEN", "无权操作其他商家的菜品")
         if payload.category_id is not None:
@@ -375,6 +372,7 @@ def delete_dish(dish_id: int, request: Request) -> dict[str, Any]:
         if target is None:
             raise _error(404, "NOT_FOUND", "菜品不存在")
         if int(target["store_id"]) != merchant_id:
+            tx.rollback()
             _write_audit(actor, "merchant.dish.delete", "dish", str(dish_pk), "denied")
             raise _error(403, "FORBIDDEN", "无权操作其他商家的菜品")
         cursor = tx.execute("DELETE FROM dishes WHERE id = ? AND store_id = ?", (dish_pk, merchant_id))
@@ -389,7 +387,7 @@ def delete_dish(dish_id: int, request: Request) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 @router.get("/merchant/orders")
-def list_orders(request: Request, status: str | None = None) -> list[dict[str, Any]]:
+def list_orders(request: Request, status: str | None = None) -> dict[str, Any]:
     """本店订单看板（MERCH-05），可按状态过滤。"""
     actor = _merchant_actor(request)
     merchant_id = int(actor["merchant_id"])
@@ -404,7 +402,7 @@ def list_orders(request: Request, status: str | None = None) -> list[dict[str, A
             "SELECT * FROM orders WHERE store_id = ? AND status = ? ORDER BY id DESC",
             (merchant_id, status.strip()),
         ).fetchall()
-    return [_row_to_order(row) for row in rows]
+    return {"items": [_row_to_order(row) for row in rows]}
 
 
 @router.post("/merchant/orders/{order_id}/transition")
@@ -437,6 +435,7 @@ def transition_order(order_id: int, payload: TransitionPayload, request: Request
         if order is None:
             raise _error(404, "NOT_FOUND", "订单不存在")
         if int(order["store_id"]) != merchant_id:
+            tx.rollback()
             _write_audit(actor, "merchant.order.transition", "order", str(order_pk), "denied")
             raise _error(403, "FORBIDDEN", "无权操作其他商家的订单")
         current_status = str(order["status"])

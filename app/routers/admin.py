@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import contextmanager
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -18,10 +19,9 @@ VALID_CATEGORY_STATUS = ("enabled", "disabled")
 
 
 def _get_identity(request: Request) -> dict[str, Any]:
-    identity = getattr(request.state, "identity", None)
-    if not isinstance(identity, dict):
-        raise HTTPException(status_code=401, detail="UNAUTHORIZED")
-    return identity
+    from app.auth import get_current_actor
+
+    return get_current_actor(request)
 
 
 def _require_admin(request: Request) -> dict[str, Any]:
@@ -68,6 +68,16 @@ class CategoryCreatePayload(BaseModel):
 
 def _conn():
     return _db_module().get_connection()
+
+
+@contextmanager
+def _transaction():
+    conn = _conn()
+    try:
+        with _db_module().transaction(conn):
+            yield conn
+    finally:
+        conn.close()
 
 
 def _row_to_merchant(row: sqlite3.Row) -> dict[str, Any]:
@@ -141,7 +151,7 @@ def review_merchant(
         raise HTTPException(status_code=400, detail="VALIDATION_ERROR")
 
     db_mod = _db_module()
-    with db_mod.transaction() as conn:
+    with _transaction() as conn:
         row = conn.execute("SELECT * FROM merchants WHERE id = ?", (merchant_id,)).fetchone()
         if row is None:
             raise HTTPException(status_code=404, detail="NOT_FOUND")
@@ -173,7 +183,7 @@ def toggle_merchant(
     admin: dict[str, Any] = Depends(_admin_dependency),
 ) -> dict[str, Any]:
     db_mod = _db_module()
-    with db_mod.transaction() as conn:
+    with _transaction() as conn:
         row = conn.execute("SELECT enabled FROM merchants WHERE id = ?", (merchant_id,)).fetchone()
         if row is None:
             raise HTTPException(status_code=404, detail="NOT_FOUND")
@@ -216,7 +226,7 @@ def create_category(
         raise HTTPException(status_code=400, detail="VALIDATION_ERROR")
 
     db_mod = _db_module()
-    with db_mod.transaction() as conn:
+    with _transaction() as conn:
         exists = conn.execute("SELECT id FROM categories WHERE name = ?", (name,)).fetchone()
         if exists is not None:
             raise HTTPException(status_code=400, detail="VALIDATION_ERROR")
@@ -261,7 +271,7 @@ def patch_category(
         raise HTTPException(status_code=400, detail="VALIDATION_ERROR")
 
     db_mod = _db_module()
-    with db_mod.transaction() as conn:
+    with _transaction() as conn:
         row = conn.execute("SELECT * FROM categories WHERE id = ?", (category_id,)).fetchone()
         if row is None:
             raise HTTPException(status_code=404, detail="NOT_FOUND")

@@ -77,26 +77,30 @@ def write_audit_log(
 
     db_module = _db_module()
     connection = db_module.get_connection()
-    connection.execute(
-        "INSERT INTO audit_logs "
-        "(actor_user_id, actor_role, action, target_type, target_id, result, created_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?)",
-        (
-            record["actor_user_id"],
-            record["actor_role"],
-            record["action"],
-            record["target_type"],
-            record["target_id"],
-            record["result"],
-            record["created_at"],
-        ),
-    )
-    connection.commit()
-    return record
+    try:
+        connection.execute(
+            "INSERT INTO audit_logs "
+            "(actor_user_id, actor_role, action, target_type, target_id, result, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                record["actor_user_id"],
+                record["actor_role"],
+                record["action"],
+                record["target_type"],
+                record["target_id"],
+                record["result"],
+                record["created_at"],
+            ),
+        )
+        connection.commit()
+        return record
+    finally:
+        connection.close()
 
 
 # 调用方使用 write_audit 名称，统一指向唯一落库实现。
 write_audit = write_audit_log
+record_audit = write_audit_log
 
 
 def audit_denied(

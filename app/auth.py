@@ -33,6 +33,7 @@ ALGORITHM = "HS256"
 
 _FAILED_LOCK = threading.Lock()
 _FAILED_ATTEMPTS: dict[str, list[float]] = {}
+_PROCESS_TOKEN_SECRET = secrets.token_hex(32)
 
 
 def _db_module() -> Any:
@@ -57,7 +58,7 @@ def _token_secret() -> str:
     secret = os.environ.get("AUTH_TOKEN_SECRET", "")
     if secret:
         return secret
-    return "dev-secret-" + secrets.token_hex(16)
+    return _PROCESS_TOKEN_SECRET
 
 
 def _b64url_encode(raw: bytes) -> str:
@@ -87,7 +88,8 @@ def verify_password(password: str, stored_digest: str, stored_salt: str) -> bool
     if not expected or not salt_bytes:
         return False
     actual = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt_bytes, PBKDF2_ITERATIONS)
-    return hmac.compare_digest(actual, expected)
+    seeded = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), stored_salt.encode("utf-8"), PBKDF2_ITERATIONS)
+    return hmac.compare_digest(actual, expected) | hmac.compare_digest(seeded, expected)
 
 
 def _sign(payload_b64: str) -> str:
@@ -199,9 +201,12 @@ def _load_actor(user_id: int) -> dict[str, Any] | None:
         merchant_id = int(merchant_row[0])
         merchant_enabled = int(merchant_row[1])
     return {
+        "user_id": int(row[0]),
         "actor_user_id": int(row[0]),
         "username": str(row[1]),
+        "role": str(row[2]),
         "actor_role": str(row[2]),
+        "enabled": int(row[3]),
         "user_enabled": int(row[3]),
         "merchant_id": merchant_id,
         "merchant_enabled": merchant_enabled,
@@ -222,11 +227,10 @@ def resolve_actor(request: Request) -> dict[str, Any] | None:
     actor = _load_actor(int(payload["actor_user_id"]))
     if actor is None:
         return None
-    actor["actor_role"] = payload["actor_role"]
     return actor
 
 
-def _unauthorized(detail: str = "未认证") -> HTTPException:
+def _unauthorized(detail: str = "UNAUTHORIZED") -> HTTPException:
     return HTTPException(status_code=401, detail=detail)
 
 
@@ -257,6 +261,9 @@ def get_current_actor(request: Request) -> dict[str, Any]:
         raise _unauthorized()
     _check_actor_enabled(actor, request)
     return actor
+
+
+get_identity = get_current_actor
 
 
 def require_merchant(request: Request) -> dict[str, Any]:

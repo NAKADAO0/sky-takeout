@@ -89,11 +89,7 @@ def resolve_identity(request: Request) -> dict[str, Any] | None:
     return identity
 
 
-def get_identity(request: Request) -> dict[str, Any]:
-    identity = resolve_identity(request)
-    if identity is None:
-        raise HTTPException(status_code=401, detail="UNAUTHORIZED")
-    return identity
+get_identity = _auth_core.get_current_actor
 
 
 def _merchant_state(user_id: int) -> tuple[int | None, int]:
