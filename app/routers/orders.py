@@ -115,7 +115,7 @@ def list_orders(actor: dict[str, Any] = Depends(get_current_actor)):
     conn = _db_module().get_connection()
     try:
         with _db_module().transaction(conn):
-            return _order_service().list_orders_for_owner(conn, actor["user_id"])
+            return {"items": _order_service().list_orders_for_owner(conn, actor["user_id"])}
     finally:
         conn.close()
 

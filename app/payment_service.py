@@ -127,22 +127,25 @@ def _cancel_timeout_locked(
     return cursor.rowcount == 1
 
 
-def _cancel_refund_locked(conn: sqlite3.Connection, order_id: int, now: str) -> bool:
+def _cancel_refund_locked(conn: sqlite3.Connection, order_id: int, now: str, cancel_reason: str = "用户取消") -> bool:
     """同事务取消订单并将已成功支付置 refunded（退款不新增行）。
 
     :return: 订单状态是否成功变更
     """
+    order = _load_order(conn, order_id)
+    if order is None:
+        return False
+    status = str(order["status"])
+    if status not in (ORDER_PENDING_PAY, ORDER_PENDING_ACCEPT):
+        return False
     cursor = conn.execute(
         "UPDATE orders SET status = ?, cancel_reason = ?, updated_at = ? "
-        "WHERE id = ? AND status IN (?, ?)",
-        (ORDER_CANCELLED, TIMEOUT_CANCEL_REASON, now, order_id, ORDER_PENDING_PAY, ORDER_PENDING_ACCEPT),
+        "WHERE id = ? AND status = ?",
+        (ORDER_CANCELLED, cancel_reason, now, order_id, status),
     )
     if cursor.rowcount == 0:
         return False
-    conn.execute(
-        "UPDATE payments SET status = ?, updated_at = ? WHERE order_id = ? AND status = ?",
-        (PAYMENT_REFUNDED, now, order_id, PAYMENT_SUCCESS),
-    )
+    refund_payment_for_order(conn, order_id, now)
     return True
 
 
@@ -225,14 +228,39 @@ def simulate_pay(
     current = now or now_iso()
     external = conn is not None
     connection = conn if conn is not None else get_connection()
-    owns_tx = not connection.in_transaction
-    if owns_tx:
-        connection.execute("BEGIN IMMEDIATE")
+    savepoint = "wp4_pay" if external else None
+    tx_active = False
     try:
+        if savepoint is not None:
+            connection.execute("SAVEPOINT wp4_pay")
+        else:
+            connection.execute("BEGIN IMMEDIATE")
+        tx_active = True
+
+        def _commit_op() -> None:
+            nonlocal tx_active
+            if not tx_active:
+                return
+            if savepoint is not None:
+                connection.execute("RELEASE SAVEPOINT wp4_pay")
+            else:
+                connection.commit()
+            tx_active = False
+
+        def _rollback_op() -> None:
+            nonlocal tx_active
+            if not tx_active:
+                return
+            if savepoint is not None:
+                connection.execute("ROLLBACK TO SAVEPOINT wp4_pay")
+                connection.execute("RELEASE SAVEPOINT wp4_pay")
+            else:
+                connection.rollback()
+            tx_active = False
+
         order = _load_order(connection, order_id)
         if order is None:
-            if owns_tx:
-                connection.rollback()
+            _rollback_op()
             return {"outcome": "not_found", "status": None, "payment": None, "detail": "订单不存在"}
 
         status = str(order["status"])
@@ -242,16 +270,14 @@ def simulate_pay(
         if status == ORDER_CANCELLED:
             reason = order["cancel_reason"]
             if reason == TIMEOUT_CANCEL_REASON:
-                if owns_tx:
-                    connection.rollback()
+                _rollback_op()
                 return {
                     "outcome": "gone",
                     "status": status,
                     "payment": None,
                     "detail": TIMEOUT_CANCEL_REASON,
                 }
-            if owns_tx:
-                connection.rollback()
+            _rollback_op()
             return {
                 "outcome": "state_invalid",
                 "status": status,
@@ -261,9 +287,16 @@ def simulate_pay(
 
         # 410 GONE：支付超时（含 result='timeout' 显式触发）
         if status == ORDER_PENDING_PAY and (result == RESULT_TIMEOUT or _is_expired(order, current)):
-            _cancel_timeout_locked(connection, order_id, current)
-            if owns_tx:
-                connection.commit()
+            if not _cancel_timeout_locked(connection, order_id, current):
+                _rollback_op()
+                refreshed = _load_order(connection, order_id)
+                return {
+                    "outcome": "conflict",
+                    "status": str(refreshed["status"]) if refreshed is not None else status,
+                    "payment": None,
+                    "detail": CONFLICT_CODE,
+                }
+            _commit_op()
             refreshed = _load_order(connection, order_id)
             return {
                 "outcome": "gone",
@@ -275,8 +308,7 @@ def simulate_pay(
         # 重复成功回调：409 CONFLICT
         success_row = _success_payment_row(connection, order_id)
         if success_row is not None:
-            if owns_tx:
-                connection.rollback()
+            _rollback_op()
             return {
                 "outcome": "conflict",
                 "status": status,
@@ -286,8 +318,7 @@ def simulate_pay(
 
         # 状态机：仅 pending_pay 可发起支付
         if status != ORDER_PENDING_PAY:
-            if owns_tx:
-                connection.rollback()
+            _rollback_op()
             return {
                 "outcome": "state_invalid",
                 "status": status,
@@ -306,8 +337,7 @@ def simulate_pay(
                     RESULT_FAILED, PAYMENT_FAILED, current, current,
                 ),
             )
-            if owns_tx:
-                connection.commit()
+            _commit_op()
             row = connection.execute(
                 "SELECT * FROM payments WHERE idempotency_key = ?",
                 (key,),
@@ -332,8 +362,7 @@ def simulate_pay(
                 ),
             )
         except sqlite3.IntegrityError:
-            if owns_tx:
-                connection.rollback()
+            _rollback_op()
             existing = connection.execute(
                 "SELECT * FROM payments WHERE idempotency_key = ?",
                 (key,),
@@ -352,16 +381,14 @@ def simulate_pay(
             (ORDER_PENDING_ACCEPT, current, order_id, ORDER_PENDING_PAY),
         )
         if cursor.rowcount == 0:
-            if owns_tx:
-                connection.rollback()
+            _rollback_op()
             return {
                 "outcome": "conflict",
                 "status": status,
                 "payment": None,
                 "detail": CONFLICT_CODE,
             }
-        if owns_tx:
-            connection.commit()
+        _commit_op()
         row = connection.execute(
             "SELECT * FROM payments WHERE idempotency_key = ?",
             (key,),
@@ -373,11 +400,16 @@ def simulate_pay(
             "detail": "支付成功",
         }
     except BaseException:
-        if owns_tx:
+        if tx_active:
             try:
-                connection.rollback()
+                if savepoint is not None:
+                    connection.execute("ROLLBACK TO SAVEPOINT wp4_pay")
+                    connection.execute("RELEASE SAVEPOINT wp4_pay")
+                else:
+                    connection.rollback()
             except sqlite3.Error:
                 pass
+            tx_active = False
         raise
     finally:
         if not external:
@@ -398,7 +430,20 @@ def pay_order(actor: dict[str, Any], order_id: int, payload: dict[str, Any]) -> 
         result = payload.get("result")
         if result not in RESULT_VALUES:
             raise HTTPException(400, detail={"code": "VALIDATION_ERROR", "detail": "支付结果非法"})
-        response = simulate_pay(order_id, result, conn=conn)
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            response = simulate_pay(order_id, result, conn=conn)
+            if response["outcome"] in ("success", "failed", "gone"):
+                conn.commit()
+            else:
+                conn.rollback()
+        except BaseException:
+            if conn.in_transaction:
+                try:
+                    conn.rollback()
+                except sqlite3.Error:
+                    pass
+            raise
     finally:
         conn.close()
     errors = {
@@ -437,14 +482,39 @@ def cancel_order(
     current = now or now_iso()
     external = conn is not None
     connection = conn if conn is not None else get_connection()
-    owns_tx = not connection.in_transaction
-    if owns_tx:
-        connection.execute("BEGIN IMMEDIATE")
+    savepoint = "wp4_cancel" if external else None
+    tx_active = False
     try:
+        if savepoint is not None:
+            connection.execute("SAVEPOINT wp4_cancel")
+        else:
+            connection.execute("BEGIN IMMEDIATE")
+        tx_active = True
+
+        def _commit_op() -> None:
+            nonlocal tx_active
+            if not tx_active:
+                return
+            if savepoint is not None:
+                connection.execute("RELEASE SAVEPOINT wp4_cancel")
+            else:
+                connection.commit()
+            tx_active = False
+
+        def _rollback_op() -> None:
+            nonlocal tx_active
+            if not tx_active:
+                return
+            if savepoint is not None:
+                connection.execute("ROLLBACK TO SAVEPOINT wp4_cancel")
+                connection.execute("RELEASE SAVEPOINT wp4_cancel")
+            else:
+                connection.rollback()
+            tx_active = False
+
         order = _load_order(connection, order_id)
         if order is None:
-            if owns_tx:
-                connection.rollback()
+            _rollback_op()
             return {
                 "outcome": "not_found",
                 "status": None,
@@ -453,8 +523,7 @@ def cancel_order(
             }
         status = str(order["status"])
         if status not in (ORDER_PENDING_PAY, ORDER_PENDING_ACCEPT):
-            if owns_tx:
-                connection.rollback()
+            _rollback_op()
             return {
                 "outcome": "state_invalid",
                 "status": status,
@@ -468,8 +537,7 @@ def cancel_order(
             (ORDER_CANCELLED, "用户取消", current, order_id, status),
         )
         if cursor.rowcount == 0:
-            if owns_tx:
-                connection.rollback()
+            _rollback_op()
             refreshed = _load_order(connection, order_id)
             return {
                 "outcome": "conflict",
@@ -478,8 +546,7 @@ def cancel_order(
                 "detail": CONFLICT_CODE,
             }
         refund_payment_for_order(connection, order_id, current)
-        if owns_tx:
-            connection.commit()
+        _commit_op()
         refreshed = _load_order(connection, order_id)
         pay_row = connection.execute(
             "SELECT status FROM payments WHERE order_id = ? ORDER BY id DESC",
@@ -492,11 +559,16 @@ def cancel_order(
             "detail": "订单已取消",
         }
     except BaseException:
-        if owns_tx:
+        if tx_active:
             try:
-                connection.rollback()
+                if savepoint is not None:
+                    connection.execute("ROLLBACK TO SAVEPOINT wp4_cancel")
+                    connection.execute("RELEASE SAVEPOINT wp4_cancel")
+                else:
+                    connection.rollback()
             except sqlite3.Error:
                 pass
+            tx_active = False
         raise
     finally:
         if not external:
