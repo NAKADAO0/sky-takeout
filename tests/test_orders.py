@@ -319,7 +319,7 @@ def test_ac_arch_04_1(qa_client):
     row = _one("SELECT total_amount FROM orders WHERE id = ?", (int(body["id"]),))
     assert row is not None
     assert int(row["total_amount"]) == expected
-    assert expected == expected + 0, "整型求和稳定"
+    assert isinstance(expected, int) and expected > 0, "订单金额须为正整数（分）"
     assert expected == 30
     assert type(body["total_amount"]) == int
 
