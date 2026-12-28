@@ -296,9 +296,12 @@ def simulate_pay(
             key = derive_failed_key(order_id)
             connection.execute(
                 "INSERT INTO payments "
-                "(order_id, user_id, amount, idempotency_key, result, status, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (order_id, int(order["user_id"]), amount, key, RESULT_FAILED, PAYMENT_FAILED, current, current),
+                "(order_id, user_id, amount, payment_no, idempotency_key, result, status, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    order_id, int(order["user_id"]), amount, generate_payment_no(current), key,
+                    RESULT_FAILED, PAYMENT_FAILED, current, current,
+                ),
             )
             connection.commit()
             row = connection.execute(
@@ -317,9 +320,12 @@ def simulate_pay(
         try:
             connection.execute(
                 "INSERT INTO payments "
-                "(order_id, user_id, amount, idempotency_key, result, status, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (order_id, int(order["user_id"]), amount, key, RESULT_SUCCESS, PAYMENT_SUCCESS, current, current),
+                "(order_id, user_id, amount, payment_no, idempotency_key, result, status, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    order_id, int(order["user_id"]), amount, generate_payment_no(current), key,
+                    RESULT_SUCCESS, PAYMENT_SUCCESS, current, current,
+                ),
             )
         except sqlite3.IntegrityError:
             connection.rollback()
@@ -327,6 +333,8 @@ def simulate_pay(
                 "SELECT * FROM payments WHERE idempotency_key = ?",
                 (key,),
             ).fetchone()
+            if existing is None:
+                raise
             return {
                 "outcome": "conflict",
                 "status": status,
@@ -399,7 +407,7 @@ def pay_order(actor: dict[str, Any], order_id: int, payload: dict[str, Any]) -> 
         "id": order_id,
         "status": response["status"],
         "payment": {
-            "payment_no": f"PAY{int(payment['id'])}",
+            "payment_no": payment["payment_no"],
             "status": payment["status"],
             "amount": int(payment["amount"]),
         },
