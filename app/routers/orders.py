@@ -151,14 +151,21 @@ def cancel_order(
     actor: dict[str, Any] = Depends(get_current_actor),
     order_id: int = Path(..., ge=1),
 ):
-    """取消订单：pending_pay 直接取消，pending_accept 同事务退款。"""
+    """取消订单：委托支付服务唯一取消实现，同事务处理退款。"""
     _load_order(order_id, actor, action="order.cancel")
-    conn = _db_module().get_connection()
-    try:
-        with _db_module().transaction(conn):
-            return _order_service().cancel_order(conn, order_id, actor["user_id"])
-    finally:
-        conn.close()
+    result = _payment_service().cancel_order(order_id)
+    outcome = result.get("outcome")
+    if outcome != "success":
+        status_code, code = {
+            "not_found": (404, "NOT_FOUND"),
+            "state_invalid": (400, "STATE_INVALID"),
+            "conflict": (409, "CONFLICT"),
+        }.get(outcome, (500, "INTERNAL_ERROR"))
+        raise HTTPException(
+            status_code=status_code,
+            detail={"code": code, "detail": result.get("detail", "取消失败")},
+        )
+    return result
 
 
 @router.post("/{order_id}/confirm-receipt")
