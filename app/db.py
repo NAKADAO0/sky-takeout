@@ -188,26 +188,27 @@ def get_connection(db_path: str | os.PathLike[str] | None = None) -> sqlite3.Con
     if str(target) != ":memory:":
         target.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(target), timeout=BUSY_TIMEOUT_MS / 1000.0)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA busy_timeout = 5000")
-    conn.execute("PRAGMA journal_mode = WAL")
-    row = conn.execute(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'users'"
-    ).fetchone()
-    if row is None:
-        try:
+    try:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA busy_timeout = 5000")
+        conn.execute("PRAGMA journal_mode = WAL")
+        rows = conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+        if not set(TABLE_NAMES).issubset({row["name"] for row in rows}):
             init_db(conn)
-        except sqlite3.Error:
-            pass
-    return conn
+        return conn
+    except BaseException:
+        conn.close()
+        raise
 
 
 def init_schema(conn: sqlite3.Connection) -> None:
     """幂等创建九表与索引。"""
+    already_in_transaction = conn.in_transaction
     for statement in _DDL_STATEMENTS:
         conn.execute(statement)
-    conn.commit()
+    if not already_in_transaction:
+        conn.commit()
 
 
 @contextmanager
@@ -315,8 +316,8 @@ def init_db(conn: sqlite3.Connection) -> dict[str, int]:
 
     返回各表行数统计，便于启动日志与测试断言。
     """
-    init_schema(conn)
     with transaction(conn):
+        init_schema(conn)
         _seed_user(conn, str(_SEED_ADMIN["username"]), str(_SEED_ADMIN["password"]), "admin")
         for customer in _SEED_CUSTOMERS:
             _seed_user(conn, str(customer["username"]), str(customer["password"]), "customer")
@@ -345,5 +346,9 @@ def table_counts(conn: sqlite3.Connection) -> dict[str, int]:
 def bootstrap(db_path: str | os.PathLike[str] | None = None) -> sqlite3.Connection:
     """打开连接并完成幂等初始化，返回可用连接。"""
     conn = get_connection(db_path)
-    init_db(conn)
-    return conn
+    try:
+        init_db(conn)
+        return conn
+    except BaseException:
+        conn.close()
+        raise
