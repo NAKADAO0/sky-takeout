@@ -47,8 +47,8 @@ def _db_module() -> Any:
 
 
 def now_iso() -> str:
-    """返回可被 datetime.fromisoformat 解析的 ISO-8601 时间。"""
-    return datetime.now(timezone.utc).isoformat()
+    """统一复用数据层的 ISO-8601 时间戳出口。"""
+    return _db_module().now_iso()
 
 
 def pay_expire_at_from(created_at: str) -> str:
@@ -108,24 +108,23 @@ def _fetch_order_items(conn: Any, order_id: int) -> list[dict[str, Any]]:
 
 def compute_progress(status: str) -> list[dict[str, Any]]:
     """四节点进度：已下单、已支付、已接单/配送中、已完成。"""
-    reached: set[str] = set()
-    if status in VALID_STATUSES:
-        reached.add(PROGRESS_NODES[0])
-    if status in (STATUS_PENDING_ACCEPT, STATUS_ACCEPTED, STATUS_DELIVERING, STATUS_COMPLETED):
-        reached.add(PROGRESS_NODES[1])
-    if status in (STATUS_ACCEPTED, STATUS_DELIVERING, STATUS_COMPLETED):
-        reached.add(PROGRESS_NODES[2])
-    if status == STATUS_COMPLETED:
-        reached.add(PROGRESS_NODES[3])
-    nodes: list[dict[str, Any]] = []
-    for index, label in enumerate(PROGRESS_NODES):
-        nodes.append({"key": f"node_{index + 1}", "label": label, "reached": label in reached})
-    return nodes
+    ranks = {
+        STATUS_PENDING_PAY: 0,
+        STATUS_PENDING_ACCEPT: 1,
+        STATUS_ACCEPTED: 2,
+        STATUS_DELIVERING: 2,
+        STATUS_COMPLETED: 3,
+        STATUS_CANCELLED: 0,
+    }
+    rank = ranks.get(status, -1)
+    return [
+        {"key": f"node_{index + 1}", "label": label, "reached": index <= rank}
+        for index, label in enumerate(PROGRESS_NODES)
+    ]
 
 
 def serialize_order(conn: Any, order: dict[str, Any], items: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-    if items is None:
-        items = _fetch_order_items(conn, int(order["id"]))
+    resolved_items = _fetch_order_items(conn, int(order["id"])) if items is None else items
     return {
         "id": int(order["id"]),
         "order_no": order["order_no"],
@@ -150,7 +149,7 @@ def serialize_order(conn: Any, order: dict[str, Any], items: list[dict[str, Any]
                 "spec": item["spec"],
                 "quantity": int(item["quantity"]),
             }
-            for item in items
+            for item in resolved_items
         ],
     }
 
@@ -292,14 +291,11 @@ def lazy_cancel_if_expired(conn: Any, order: dict[str, Any], now: datetime | Non
         return current
     if not _is_expired(str(current["pay_expire_at"]), now):
         return current
-    cursor = conn.execute(
+    conn.execute(
         "UPDATE orders SET status = ?, cancel_reason = ?, updated_at = ? "
         "WHERE id = ? AND status = ?",
         (STATUS_CANCELLED, PAY_TIMEOUT_CANCEL_REASON, now_iso(), int(current["id"]), STATUS_PENDING_PAY),
     )
-    if cursor.rowcount == 0:
-        refreshed = _fetch_order(conn, int(current["id"]))
-        return refreshed if refreshed is not None else current
     refreshed = _fetch_order(conn, int(current["id"]))
     return refreshed if refreshed is not None else current
 

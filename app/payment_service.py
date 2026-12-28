@@ -24,7 +24,7 @@ import sqlite3
 from datetime import datetime
 from typing import Any
 
-from app.db import get_connection, now_iso
+from app.db import get_connection, now_iso, transaction
 
 PAYMENT_SUCCESS = "success"
 PAYMENT_FAILED = "failed"
@@ -81,15 +81,6 @@ def generate_payment_no(now: str | None = None) -> str:
     return "PAY" + parsed.strftime("%Y%m%d%H%M%S") + secrets.token_hex(3).upper()
 
 
-def _payment_exists(conn: sqlite3.Connection, idempotency_key: str) -> bool:
-    """检查支付幂等键是否已存在。"""
-    row = conn.execute(
-        "SELECT id FROM payments WHERE idempotency_key = ?",
-        (idempotency_key,),
-    ).fetchone()
-    return row is not None
-
-
 def _success_payment_row(conn: sqlite3.Connection, order_id: int) -> sqlite3.Row | None:
     """读取该订单已存在的 success 支付行（唯一）。"""
     return conn.execute(
@@ -125,28 +116,6 @@ def _cancel_timeout_locked(
         (ORDER_CANCELLED, TIMEOUT_CANCEL_REASON, now, order_id, ORDER_PENDING_PAY),
     )
     return cursor.rowcount == 1
-
-
-def _cancel_refund_locked(conn: sqlite3.Connection, order_id: int, now: str, cancel_reason: str = "用户取消") -> bool:
-    """同事务取消订单并将已成功支付置 refunded（退款不新增行）。
-
-    :return: 订单状态是否成功变更
-    """
-    order = _load_order(conn, order_id)
-    if order is None:
-        return False
-    status = str(order["status"])
-    if status not in (ORDER_PENDING_PAY, ORDER_PENDING_ACCEPT):
-        return False
-    cursor = conn.execute(
-        "UPDATE orders SET status = ?, cancel_reason = ?, updated_at = ? "
-        "WHERE id = ? AND status = ?",
-        (ORDER_CANCELLED, cancel_reason, now, order_id, status),
-    )
-    if cursor.rowcount == 0:
-        return False
-    refund_payment_for_order(conn, order_id, now)
-    return True
 
 
 def is_pay_expired(conn: sqlite3.Connection, order_id: int, now: str | None = None) -> bool:
@@ -473,103 +442,41 @@ def cancel_order(
     conn: sqlite3.Connection | None = None,
     now: str | None = None,
 ) -> dict[str, Any]:
-    """顾客取消订单（鉴权完成后调用）：同事务退款。
+    """顾客取消订单（鉴权完成后调用）：唯一取消实现委托订单服务并同事务退款。"""
+    from app import order_service
+    from app.order_service import OrderError
 
-    返回结构：
-        {"outcome": "success"|"state_invalid"|"conflict"|"not_found",
-         "status": 订单当前状态, "payment_status": 支付状态或 None, "detail": 描述}
-    """
-    current = now or now_iso()
     external = conn is not None
     connection = conn if conn is not None else get_connection()
-    savepoint = "wp4_cancel" if external else None
-    tx_active = False
+    _ = now
     try:
-        if savepoint is not None:
-            connection.execute("SAVEPOINT wp4_cancel")
-        else:
-            connection.execute("BEGIN IMMEDIATE")
-        tx_active = True
-
-        def _commit_op() -> None:
-            nonlocal tx_active
-            if not tx_active:
-                return
-            if savepoint is not None:
-                connection.execute("RELEASE SAVEPOINT wp4_cancel")
-            else:
-                connection.commit()
-            tx_active = False
-
-        def _rollback_op() -> None:
-            nonlocal tx_active
-            if not tx_active:
-                return
-            if savepoint is not None:
-                connection.execute("ROLLBACK TO SAVEPOINT wp4_cancel")
-                connection.execute("RELEASE SAVEPOINT wp4_cancel")
-            else:
-                connection.rollback()
-            tx_active = False
-
-        order = _load_order(connection, order_id)
-        if order is None:
-            _rollback_op()
-            return {
-                "outcome": "not_found",
-                "status": None,
-                "payment_status": None,
-                "detail": "订单不存在",
-            }
-        status = str(order["status"])
-        if status not in (ORDER_PENDING_PAY, ORDER_PENDING_ACCEPT):
-            _rollback_op()
-            return {
-                "outcome": "state_invalid",
-                "status": status,
-                "payment_status": None,
-                "detail": STATE_INVALID_CODE,
-            }
-
-        cursor = connection.execute(
-            "UPDATE orders SET status = ?, cancel_reason = ?, updated_at = ? "
-            "WHERE id = ? AND status = ?",
-            (ORDER_CANCELLED, "用户取消", current, order_id, status),
-        )
-        if cursor.rowcount == 0:
-            _rollback_op()
-            refreshed = _load_order(connection, order_id)
-            return {
-                "outcome": "conflict",
-                "status": str(refreshed["status"]) if refreshed is not None else status,
-                "payment_status": None,
-                "detail": CONFLICT_CODE,
-            }
-        refund_payment_for_order(connection, order_id, current)
-        _commit_op()
-        refreshed = _load_order(connection, order_id)
-        pay_row = connection.execute(
-            "SELECT status FROM payments WHERE order_id = ? ORDER BY id DESC",
-            (order_id,),
-        ).fetchone()
-        return {
-            "outcome": "success",
-            "status": str(refreshed["status"]) if refreshed is not None else ORDER_CANCELLED,
-            "payment_status": str(pay_row["status"]) if pay_row is not None else None,
-            "detail": "订单已取消",
-        }
-    except BaseException:
-        if tx_active:
+        with transaction(connection):
+            order = _load_order(connection, order_id)
+            if order is None:
+                return {
+                    "outcome": "not_found",
+                    "status": None,
+                    "payment_status": None,
+                    "detail": "订单不存在",
+                }
+            status = str(order["status"])
             try:
-                if savepoint is not None:
-                    connection.execute("ROLLBACK TO SAVEPOINT wp4_cancel")
-                    connection.execute("RELEASE SAVEPOINT wp4_cancel")
-                else:
-                    connection.rollback()
-            except sqlite3.Error:
-                pass
-            tx_active = False
-        raise
+                payload = order_service.cancel_order(connection, order_id, int(order["user_id"]))
+            except OrderError as exc:
+                outcome = "state_invalid"
+                if exc.status_code == 404:
+                    outcome = "not_found"
+                elif exc.status_code == 409:
+                    outcome = "conflict"
+                return {
+                    "outcome": outcome,
+                    "status": status,
+                    "payment_status": None,
+                    "detail": exc.message,
+                }
+            payload["outcome"] = "success"
+            payload["detail"] = "订单已取消"
+            return payload
     finally:
         if not external:
             connection.close()
