@@ -11,6 +11,7 @@ target_type、target_id、result、created_at），供越权 403、管理操作�
 
 from __future__ import annotations
 
+import sqlite3
 from datetime import datetime, timezone
 
 AUDIT_COLUMNS: tuple[str, ...] = (
@@ -59,6 +60,8 @@ def write_audit_log(
     target_type: object,
     target_id: object,
     result: object,
+    *,
+    conn: sqlite3.Connection | None = None,
 ) -> dict[str, object]:
     """写入一条审计记录并返回落库后的七字段字典。
 
@@ -75,8 +78,8 @@ def write_audit_log(
         "created_at": _now_iso(),
     }
 
-    db_module = _db_module()
-    connection = db_module.get_connection()
+    owns_connection = conn is None
+    connection = _db_module().get_connection() if owns_connection else conn
     try:
         connection.execute(
             "INSERT INTO audit_logs "
@@ -92,10 +95,12 @@ def write_audit_log(
                 record["created_at"],
             ),
         )
-        connection.commit()
+        if owns_connection:
+            connection.commit()
         return record
     finally:
-        connection.close()
+        if owns_connection:
+            connection.close()
 
 
 # 调用方使用 write_audit 名称，统一指向唯一落库实现。
