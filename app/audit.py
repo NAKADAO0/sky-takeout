@@ -12,8 +12,6 @@ target_type、target_id、result、created_at），供越权 403、管理操作�
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, timezone
-
 AUDIT_COLUMNS: tuple[str, ...] = (
     "actor_user_id",
     "actor_role",
@@ -30,11 +28,6 @@ def _db_module():
     import importlib
 
     return importlib.import_module("app.db")
-
-
-def _now_iso() -> str:
-    """返回带 UTC 偏移的 ISO-8601 时间字符串。"""
-    return datetime.now(timezone.utc).isoformat()
 
 
 def _normalize(value: object, fallback: str) -> str:
@@ -75,7 +68,7 @@ def write_audit_log(
         "target_type": _normalize(target_type, "unknown"),
         "target_id": _normalize(target_id, "0"),
         "result": _normalize(result, "unknown"),
-        "created_at": _now_iso(),
+        "created_at": _db_module().now_iso(),
     }
 
     owns_connection = conn is None

@@ -27,20 +27,8 @@ PBKDF2_ITERATIONS = _auth_core.PBKDF2_ITERATIONS
 ALGORITHM = _auth_core.ALGORITHM
 
 
-def _db_module():
-    from app import db
-
-    return db
-
-
-def _audit_module():
-    from app import audit
-
-    return audit
-
-
 def _conn() -> Any:
-    return _db_module().get_connection()
+    return _db.get_connection()
 
 
 hash_password = _auth_core.hash_password
@@ -118,9 +106,6 @@ def register(payload: RegisterPayload) -> dict[str, Any]:
             raise HTTPException(status_code=409, detail="CONFLICT") from exc
         except sqlite3.OperationalError as exc:
             if "locked" in str(exc).lower() or "busy" in str(exc).lower():
-                existing = conn.execute("SELECT id FROM users WHERE username = ?", (username,)).fetchone()
-                if existing is not None:
-                    raise HTTPException(status_code=409, detail="CONFLICT") from exc
                 raise HTTPException(status_code=409, detail="CONFLICT") from exc
             raise
         return {"id": user_id, "username": username, "role": "customer"}
@@ -135,7 +120,7 @@ def login(payload: LoginPayload, request: Request) -> dict[str, Any]:
     if not username or not password:
         raise HTTPException(status_code=400, detail="VALIDATION_ERROR")
     failure_key = _auth_core._failure_key(username, request)
-    if _login_failure_count(failure_key) >= LOGIN_FAIL_LIMIT:
+    if _auth_core.is_rate_limited(failure_key):
         raise HTTPException(status_code=429, detail="登录尝试次数过多，请稍后再试")
     conn = _conn()
     try:
@@ -166,10 +151,6 @@ def login(payload: LoginPayload, request: Request) -> dict[str, Any]:
 @router.get("/auth/me")
 def me(request: Request) -> dict[str, Any]:
     identity = get_identity(request)
-    if identity["role"] == "merchant" and identity["merchant_id"] is not None:
-        _, merchant_enabled = _merchant_state(identity["user_id"])
-        if merchant_enabled != 1:
-            raise HTTPException(status_code=403, detail="FORBIDDEN")
     return {
         "id": identity["user_id"],
         "username": identity["username"],
