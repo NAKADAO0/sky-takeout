@@ -263,7 +263,7 @@ def simulate_pay(
             }
 
         # 410 GONE：支付超时（含 result='timeout' 显式触发）
-        if result == RESULT_TIMEOUT or _is_expired(order, current):
+        if status == ORDER_PENDING_PAY and (result == RESULT_TIMEOUT or _is_expired(order, current)):
             _cancel_timeout_locked(connection, order_id, current)
             connection.commit()
             refreshed = _load_order(connection, order_id)
@@ -297,11 +297,11 @@ def simulate_pay(
 
         if result == RESULT_FAILED:
             key = derive_failed_key(order_id)
-            payment_no = generate_payment_no(current)
             connection.execute(
-                "INSERT INTO payments (payment_no, order_id, amount, status, idempotency_key, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (payment_no, order_id, amount, PAYMENT_FAILED, key, current, current),
+                "INSERT INTO payments "
+                "(order_id, user_id, amount, idempotency_key, result, status, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (order_id, int(order["user_id"]), amount, key, RESULT_FAILED, PAYMENT_FAILED, current, current),
             )
             connection.commit()
             row = connection.execute(
@@ -317,12 +317,12 @@ def simulate_pay(
 
         # result == RESULT_SUCCESS：幂等键固定，IntegrityError 兜底 409
         key = derive_success_key(order_id)
-        payment_no = generate_payment_no(current)
         try:
             connection.execute(
-                "INSERT INTO payments (payment_no, order_id, amount, status, idempotency_key, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (payment_no, order_id, amount, PAYMENT_SUCCESS, key, current, current),
+                "INSERT INTO payments "
+                "(order_id, user_id, amount, idempotency_key, result, status, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (order_id, int(order["user_id"]), amount, key, RESULT_SUCCESS, PAYMENT_SUCCESS, current, current),
             )
         except sqlite3.IntegrityError:
             connection.rollback()
@@ -369,6 +369,35 @@ def simulate_pay(
     finally:
         if not external:
             connection.close()
+
+
+def pay_order(actor: dict[str, Any], order_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+    """检查归属后执行模拟支付，并转换业务错误。"""
+    from fastapi import HTTPException
+
+    conn = get_connection()
+    try:
+        order = _load_order(conn, order_id)
+        if order is None:
+            raise HTTPException(404, detail={"code": "NOT_FOUND", "detail": "订单不存在"})
+        if int(order["user_id"]) != actor.get("user_id"):
+            raise HTTPException(403, detail={"code": "FORBIDDEN", "detail": "无权操作该订单"})
+        result = payload.get("result")
+        if result not in RESULT_VALUES:
+            raise HTTPException(400, detail={"code": "VALIDATION_ERROR", "detail": "支付结果非法"})
+        response = simulate_pay(order_id, result, conn=conn)
+    finally:
+        conn.close()
+    errors = {
+        "not_found": (404, "NOT_FOUND"),
+        "state_invalid": (400, "STATE_INVALID"),
+        "conflict": (409, "CONFLICT"),
+        "gone": (410, "PAY_EXPIRED"),
+    }
+    if response["outcome"] in errors:
+        status, code = errors[response["outcome"]]
+        raise HTTPException(status, detail={"code": code, "detail": response["detail"]})
+    return response
 
 
 def cancel_order(

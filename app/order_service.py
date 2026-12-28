@@ -145,7 +145,7 @@ def serialize_order(conn: Any, order: dict[str, Any], items: list[dict[str, Any]
                 "dish_id": int(item["dish_id"]),
                 "dish_name": item["dish_name"],
                 "price": int(item["price"]),
-                "unit_price_snapshot": int(item["price"]),
+                "unit_price_snapshot": int(item["unit_price_snapshot"]),
                 "spec": item["spec"],
                 "quantity": int(item["quantity"]),
             }
@@ -230,15 +230,18 @@ def _insert_order(conn: Any, user_id: int, payload: dict[str, Any], now: str) ->
     order_id = int(cursor.lastrowid or 0)
     for row in cart_rows:
         conn.execute(
-            "INSERT INTO order_items (order_id, dish_id, dish_name, price, spec, quantity) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO order_items "
+            "(order_id, dish_id, dish_name, price, unit_price_snapshot, spec, quantity, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 order_id,
                 int(row["dish_id"]),
                 row["name"],
                 int(row["price"]),
+                int(row["price"]),
                 row["spec"],
                 int(row["quantity"]),
+                now,
             ),
         )
     conn.execute("DELETE FROM cart_items WHERE user_id = ? AND store_id = ?", (user_id, store_id))
@@ -248,7 +251,11 @@ def _insert_order(conn: Any, user_id: int, payload: dict[str, Any], now: str) ->
 def create_order(conn: Any, user_id: int, payload: dict[str, Any]) -> dict[str, Any]:
     """下单：原子校验、快照冻结、清空该店购物车，失败零落库。"""
     _validate_order_input(payload.get("address"), payload.get("contact"), payload.get("idempotency_key"))
-    if "store_id" not in payload or int(payload["store_id"]) <= 0:
+    try:
+        store_id = int(payload["store_id"])
+        if isinstance(payload["store_id"], bool) or store_id <= 0:
+            raise ValueError("invalid store_id")
+    except (KeyError, TypeError, ValueError, OverflowError):
         raise validation_error("店铺参数非法")
     now = now_iso()
     order_id, _ = _insert_order(conn, user_id, dict(payload), now)
@@ -302,12 +309,12 @@ def ensure_payable(order: dict[str, Any], now: datetime | None = None) -> None:
     status = str(order["status"])
     if status == STATUS_CANCELLED:
         if order.get("cancel_reason") == PAY_TIMEOUT_CANCEL_REASON:
-            raise OrderError(410, "GONE", "支付超时订单已取消")
+            raise OrderError(410, "PAY_EXPIRED", "支付超时订单已取消")
         raise state_error("订单已取消")
     if status != STATUS_PENDING_PAY:
         raise state_error("订单当前状态不允许支付")
     if _is_expired(str(order["pay_expire_at"]), now):
-        raise OrderError(410, "GONE", "支付超时，订单将自动取消")
+        raise OrderError(410, "PAY_EXPIRED", "支付超时，订单将自动取消")
 
 
 def confirm_receipt(conn: Any, order_id: int, user_id: int) -> dict[str, Any]:

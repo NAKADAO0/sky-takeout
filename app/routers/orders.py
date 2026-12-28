@@ -11,10 +11,29 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Path, Request
+from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
 
 from app.auth import get_current_actor
 
-router = APIRouter(prefix="/orders", tags=["orders"])
+class OrderRoute(APIRoute):
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def handle(request: Request):
+            try:
+                return await handler(request)
+            except _order_service().OrderError as exc:
+                return JSONResponse(status_code=exc.status_code, content={"code": exc.code, "detail": exc.message})
+            except HTTPException as exc:
+                if isinstance(exc.detail, dict) and "code" in exc.detail:
+                    return JSONResponse(status_code=exc.status_code, content=exc.detail, headers=exc.headers)
+                raise
+
+        return handle
+
+
+router = APIRouter(prefix="/orders", tags=["orders"], route_class=OrderRoute)
 
 
 # 模块级延迟导入：保证基座可在缺少业务模块时启动。
@@ -46,7 +65,7 @@ def _forbidden(actor: dict[str, Any], action: str, target_id: str) -> None:
     """403 统一处理：写拒绝审计并抛出 HTTPException。"""
     try:
         _audit_service().record_audit(
-            actor_user_id=actor.get("id", 0),
+            actor_user_id=actor.get("user_id", 0),
             actor_role=actor.get("role", "unknown"),
             action=action,
             target_type="order",
@@ -55,7 +74,7 @@ def _forbidden(actor: dict[str, Any], action: str, target_id: str) -> None:
         )
     except Exception:  # noqa: BLE001 - 审计失败不掩盖业务异常
         pass
-    raise HTTPException(status_code=403, detail="无权限")
+    raise HTTPException(status_code=403, detail={"code": "FORBIDDEN", "detail": "无权限"})
 
 
 def _load_order(order_id: int, actor: dict[str, Any], action: str) -> dict[str, Any]:
@@ -69,8 +88,8 @@ def _load_order(order_id: int, actor: dict[str, Any], action: str) -> dict[str, 
     finally:
         conn.close()
     if row is None:
-        raise HTTPException(status_code=404, detail="订单不存在")
-    if row["user_id"] != actor.get("id"):
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "detail": "订单不存在"})
+    if row["user_id"] != actor.get("user_id"):
         _forbidden(actor, action, str(order_id))
     return dict(row)
 
@@ -82,13 +101,23 @@ def create_order(
     payload: dict[str, Any] = Body(default={}),
 ):
     """下单：地址/联系方式/购物车/菜品/店铺在服务层校验，失败 400 零落库。"""
-    return _order_service().create_order(actor=actor, payload=payload)
+    conn = _db_module().get_connection()
+    try:
+        with _db_module().transaction(conn):
+            return _order_service().create_order(conn, actor["user_id"], payload)
+    finally:
+        conn.close()
 
 
 @router.get("")
 def list_orders(actor: dict[str, Any] = Depends(get_current_actor)):
     """订单列表：仅本人订单，触发惰性超时取消并返回四节点进度。"""
-    return _order_service().list_orders(actor=actor)
+    conn = _db_module().get_connection()
+    try:
+        with _db_module().transaction(conn):
+            return _order_service().list_orders_for_owner(conn, actor["user_id"])
+    finally:
+        conn.close()
 
 
 @router.get("/{order_id}")
@@ -98,7 +127,12 @@ def get_order(
 ):
     """订单详情：本人读取触发惰性超时，他人 403 且写审计。"""
     _load_order(order_id, actor, action="order.read")
-    return _order_service().get_order(actor=actor, order_id=order_id)
+    conn = _db_module().get_connection()
+    try:
+        with _db_module().transaction(conn):
+            return _order_service().get_order_for_owner(conn, order_id, actor["user_id"])
+    finally:
+        conn.close()
 
 
 @router.post("/{order_id}/pay")
@@ -119,7 +153,12 @@ def cancel_order(
 ):
     """取消订单：pending_pay 直接取消，pending_accept 同事务退款。"""
     _load_order(order_id, actor, action="order.cancel")
-    return _order_service().cancel_order(actor=actor, order_id=order_id)
+    conn = _db_module().get_connection()
+    try:
+        with _db_module().transaction(conn):
+            return _order_service().cancel_order(conn, order_id, actor["user_id"])
+    finally:
+        conn.close()
 
 
 @router.post("/{order_id}/confirm-receipt")
@@ -129,4 +168,9 @@ def confirm_receipt(
 ):
     """确认收货：仅 delivering 可流转 completed，乐观锁 rowcount==0 返回 409。"""
     _load_order(order_id, actor, action="order.confirm_receipt")
-    return _order_service().confirm_receipt(actor=actor, order_id=order_id)
+    conn = _db_module().get_connection()
+    try:
+        with _db_module().transaction(conn):
+            return _order_service().confirm_receipt(conn, order_id, actor["user_id"])
+    finally:
+        conn.close()
