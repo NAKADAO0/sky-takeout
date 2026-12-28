@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from contextlib import contextmanager
 from typing import Any
@@ -12,53 +13,28 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
+from app import audit as _audit
+from app import db as _db
+from app import auth as _auth
+
 router = APIRouter(prefix="/admin", tags=["admin"])
 
 VALID_ACTIONS = ("approve", "reject")
 VALID_CATEGORY_STATUS = ("enabled", "disabled")
+_MERCHANT_PATH_RE = re.compile(r"/merchants/(\d+)")
 
 
-def _get_identity(request: Request) -> dict[str, Any]:
-    from app.auth import get_current_actor
-
-    return get_current_actor(request)
-
-
-def _require_admin(request: Request) -> dict[str, Any]:
-    identity = _get_identity(request)
-    if identity.get("actor_role") != "admin":
-        target_id = request.url.path
-        marker = "/merchants/"
-        if marker in target_id:
-            tail = target_id.split(marker, 1)[1]
-            digits = ""
-            for ch in tail:
-                if ch.isdigit():
-                    digits += ch
-                else:
-                    break
-            if digits:
-                target_id = digits
-        _write_audit(identity, "auth.access", "merchant", target_id, "denied")
-        raise HTTPException(status_code=403, detail={"code": "FORBIDDEN", "detail": "FORBIDDEN"})
-    return identity
+def _admin_target_id(request: Request) -> str:
+    match = _MERCHANT_PATH_RE.search(request.url.path)
+    return match.group(1) if match else request.url.path
 
 
-# 业务依赖延迟导入，避免循环导入并保持基座可独立启动。
-def _db_module():
-    from app import db
-
-    return db
-
-
-def _audit_module():
-    from app import audit
-
-    return audit
-
-
-def _admin_dependency(request: Request) -> dict[str, Any]:
-    return _require_admin(request)
+_admin_dependency = _auth.require_role(
+    "admin",
+    action="auth.access",
+    target_type="merchant",
+    target_resolver=_admin_target_id,
+)
 
 
 class ReviewPayload(BaseModel):
@@ -86,22 +62,22 @@ def _category_status(status: str | None, enabled: Any, default: str | None = Non
     if enabled is not None:
         if type(enabled) is not int or enabled not in (0, 1):
             raise HTTPException(status_code=400, detail="VALIDATION_ERROR")
-        enabled_status = "enabled" if enabled == 1 else "disabled"
-        if status is not None and status != enabled_status:
+        expected = VALID_CATEGORY_STATUS[1 - enabled]
+        if status is not None and status != expected:
             raise HTTPException(status_code=400, detail="VALIDATION_ERROR")
-        return enabled_status
+        return expected
     return status if status is not None else default
 
 
 def _conn():
-    return _db_module().get_connection()
+    return _db.get_connection()
 
 
 @contextmanager
 def _transaction():
     conn = _conn()
     try:
-        with _db_module().transaction(conn):
+        with _db.transaction(conn):
             yield conn
     finally:
         conn.close()
@@ -138,18 +114,15 @@ def _write_audit(
     actor: dict[str, Any], action: str, target_type: str, target_id: str, result: str,
     *, conn: sqlite3.Connection | None = None,
 ) -> None:
-    writer = _audit_module().write_audit
-    kwargs = {
-        "actor_user_id": actor["actor_user_id"],
-        "actor_role": actor["actor_role"],
-        "action": action,
-        "target_type": target_type,
-        "target_id": target_id,
-        "result": result,
-    }
-    if conn is not None:
-        kwargs["conn"] = conn
-    writer(**kwargs)
+    _audit.write_audit_log(
+        actor["actor_user_id"],
+        actor["actor_role"],
+        action,
+        target_type,
+        target_id,
+        result,
+        conn=conn,
+    )
 
 
 @router.get("/merchants")
@@ -181,12 +154,11 @@ def review_merchant(
     if action == "reject" and (reject_reason is None or not reject_reason.strip()):
         raise HTTPException(status_code=400, detail="VALIDATION_ERROR")
 
-    db_mod = _db_module()
     with _transaction() as conn:
         row = conn.execute("SELECT * FROM merchants WHERE id = ?", (merchant_id,)).fetchone()
         if row is None:
             raise HTTPException(status_code=404, detail="NOT_FOUND")
-        now = db_mod.now_iso()
+        now = _db.now_iso()
         if action == "approve":
             conn.execute(
                 "UPDATE merchants SET review_status = 'approved', reject_reason = NULL, "
@@ -213,7 +185,6 @@ def toggle_merchant(
     request: Request,
     admin: dict[str, Any] = Depends(_admin_dependency),
 ) -> dict[str, Any]:
-    db_mod = _db_module()
     with _transaction() as conn:
         row = conn.execute("SELECT enabled FROM merchants WHERE id = ?", (merchant_id,)).fetchone()
         if row is None:
@@ -221,7 +192,7 @@ def toggle_merchant(
         new_enabled = 0 if row["enabled"] == 1 else 1
         conn.execute(
             "UPDATE merchants SET enabled = ?, updated_at = ? WHERE id = ?",
-            (new_enabled, db_mod.now_iso(), merchant_id),
+            (new_enabled, _db.now_iso(), merchant_id),
         )
         _write_audit(admin, "merchant.toggle", "merchant", str(merchant_id), "success", conn=conn)
     return {"id": merchant_id, "enabled": new_enabled}
@@ -251,15 +222,12 @@ def create_category(
         raise HTTPException(status_code=400, detail="VALIDATION_ERROR")
     status = _category_status(payload.status, payload.enabled, default="enabled")
     sort_value = payload.sort
-    if not isinstance(sort_value, int):
-        raise HTTPException(status_code=400, detail="VALIDATION_ERROR")
 
-    db_mod = _db_module()
     with _transaction() as conn:
         exists = conn.execute("SELECT id FROM categories WHERE name = ?", (name,)).fetchone()
         if exists is not None:
             raise HTTPException(status_code=400, detail="VALIDATION_ERROR")
-        now = db_mod.now_iso()
+        now = _db.now_iso()
         cursor = conn.execute(
             "INSERT INTO categories (name, sort, status, enabled, created_at, updated_at) "
             "VALUES (?, ?, ?, ?, ?, ?)",
@@ -277,47 +245,33 @@ def patch_category(
     request: Request,
     admin: dict[str, Any] = Depends(_admin_dependency),
 ) -> dict[str, Any]:
-    updates: list[str] = []
-    params: list[Any] = []
     name = payload.name
-    if name is not None:
-        if not name.strip():
-            raise HTTPException(status_code=400, detail="VALIDATION_ERROR")
-        updates.append("name = ?")
-        params.append(name)
+    if name is not None and not name.strip():
+        raise HTTPException(status_code=400, detail="VALIDATION_ERROR")
     sort_value = payload.sort
-    if sort_value is not None:
-        if not isinstance(sort_value, int):
-            raise HTTPException(status_code=400, detail="VALIDATION_ERROR")
-        updates.append("sort = ?")
-        params.append(sort_value)
     status = _category_status(payload.status, payload.enabled)
-    if status is not None:
-        updates.append("status = ?")
-        params.append(status)
-    if not updates:
+    if name is None and sort_value is None and status is None:
         raise HTTPException(status_code=400, detail="VALIDATION_ERROR")
 
-    db_mod = _db_module()
     with _transaction() as conn:
         row = conn.execute("SELECT * FROM categories WHERE id = ?", (category_id,)).fetchone()
         if row is None:
             raise HTTPException(status_code=404, detail="NOT_FOUND")
-        if name is not None:
-            dup = conn.execute(
-                "SELECT id FROM categories WHERE name = ? AND id != ?", (name, category_id)
-            ).fetchone()
-            if dup is not None:
-                raise HTTPException(status_code=400, detail="VALIDATION_ERROR")
-        effective_status = status if status is not None else row["status"]
+        duplicate = conn.execute(
+            "SELECT id FROM categories WHERE name = ? AND id != ?", (name, category_id)
+        ).fetchone()
+        if duplicate is not None:
+            raise HTTPException(status_code=400, detail="VALIDATION_ERROR")
+        effective_status = row["status"] if status is None else status
         conn.execute(
-            "UPDATE categories SET name = ?, sort = ?, status = ?, enabled = ?, updated_at = ? WHERE id = ?",
+            "UPDATE categories SET name = COALESCE(?, name), sort = COALESCE(?, sort), "
+            "status = ?, enabled = ?, updated_at = ? WHERE id = ?",
             (
-                name if name is not None else row["name"],
-                sort_value if sort_value is not None else row["sort"],
+                name,
+                sort_value,
                 effective_status,
                 int(effective_status == "enabled"),
-                db_mod.now_iso(),
+                _db.now_iso(),
                 category_id,
             ),
         )

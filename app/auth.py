@@ -15,11 +15,12 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import logging
 import os
 import secrets
+import sqlite3
 import threading
 import time
-from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import Depends, HTTPException, Request
@@ -31,6 +32,7 @@ LOGIN_FAILURE_THRESHOLD = 5
 LOGIN_FAILURE_WINDOW_SECONDS = 900
 ALGORITHM = "HS256"
 
+_logger = logging.getLogger(__name__)
 _FAILED_LOCK = threading.Lock()
 _FAILED_ATTEMPTS: dict[str, list[float]] = {}
 _PROCESS_TOKEN_SECRET = secrets.token_hex(32)
@@ -44,13 +46,7 @@ def _db_module() -> Any:
 
 def _audit_module() -> Any:
     """延迟导入审计写入封装 app.audit。"""
-    module = __import__("app.audit", fromlist=["record_audit"])
-    return module
-
-
-def _now_iso() -> str:
-    """统一 ISO-8601 时间戳。"""
-    return datetime.now(timezone.utc).isoformat()
+    return __import__("app.audit", fromlist=["record_audit"])
 
 
 def _token_secret() -> str:
@@ -85,8 +81,7 @@ def verify_password(password: str, stored_digest: str, stored_salt: str) -> bool
     if not expected or not salt_bytes:
         return False
     actual = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt_bytes, PBKDF2_ITERATIONS)
-    seeded = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), stored_salt.encode("utf-8"), PBKDF2_ITERATIONS)
-    return hmac.compare_digest(actual, expected) | hmac.compare_digest(seeded, expected)
+    return hmac.compare_digest(actual, expected)
 
 
 def _sign(payload_b64: str) -> str:
@@ -99,7 +94,6 @@ def issue_token(user_id: int, role: str) -> str:
     payload = {
         "actor_user_id": int(user_id),
         "actor_role": str(role),
-        "iat": int(time.time()),
         "exp": int(time.time()) + TOKEN_TTL_SECONDS,
     }
     payload_b64 = _b64url_encode(
@@ -132,16 +126,14 @@ def parse_token(token: str) -> dict[str, Any] | None:
 
 
 def _client_key(request: Request) -> str:
-    forwarded = request.headers.get("x-forwarded-for", "")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    client = request.client
-    return client.host if client else "unknown"
+    # 直连场景不采信客户端可控的 X-Forwarded-For，仅使用连接对端地址
+    return request.client.host if request.client else "unknown"
 
 
-def _failure_key(username: str, request: Request | None) -> str:
-    host = _client_key(request) if request is not None else "unknown"
-    return username + "@" + host
+def _failure_key(username: str, request: Request | None = None) -> str:
+    # 限流按账号唯一维度计数，防止伪造请求头或切换 IP 绕过失败阈值
+    _ = request
+    return username.strip().lower()
 
 
 def record_login_failure(key: str) -> int:
@@ -238,16 +230,7 @@ def _forbidden(detail: str = "无权限") -> HTTPException:
 def _check_actor_enabled(actor: dict[str, Any], request: Request | None = None) -> None:
     """实时 enabled 校验：账号或商家停用立即 403，并写入拒绝审计。"""
     if actor.get("user_enabled") != 1 or actor.get("merchant_enabled") != 1:
-        try:
-            _audit_module().audit_denied(
-                actor.get("actor_user_id", 0),
-                actor.get("actor_role", "customer"),
-                "auth.access",
-                "user",
-                str(actor.get("actor_user_id", 0)),
-            )
-        except (AttributeError, OSError, RuntimeError):
-            pass
+        _audit_denied_safe(actor, "auth.access", "user", actor.get("actor_user_id", 0))
         raise _forbidden("账号或所属商家已停用")
 
 
@@ -284,27 +267,30 @@ def _audit_denied_safe(
             target_type,
             str(target_id),
         )
-    except (AttributeError, OSError, RuntimeError):
-        pass
+    except (AttributeError, ImportError, OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
+        _logger.warning(
+            "拒绝审计写入失败（action=%s, target_type=%s, target_id=%s）: %s",
+            action,
+            target_type,
+            target_id,
+            exc,
+        )
 
 
-def require_role(*roles: str) -> Any:
+def require_role(
+    *roles: str,
+    action: str = "auth.access",
+    target_type: str = "endpoint",
+    target_resolver: Any = None,
+) -> Any:
     """返回 FastAPI 依赖：校验 actor_role 属于允许集合，否则 403 并写审计。"""
     allowed = frozenset(roles)
 
     def _dependency(request: Request) -> dict[str, Any]:
         actor = get_current_actor(request)
         if actor.get("actor_role") not in allowed:
-            try:
-                _audit_module().audit_denied(
-                    actor.get("actor_user_id", 0),
-                    actor.get("actor_role", "customer"),
-                    "auth.access",
-                    "endpoint",
-                    request.url.path,
-                )
-            except (AttributeError, OSError, RuntimeError):
-                pass
+            target_id = target_resolver(request) if target_resolver is not None else request.url.path
+            _audit_denied_safe(actor, action, target_type, target_id)
             raise _forbidden("角色无权限")
         return actor
 
