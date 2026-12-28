@@ -81,13 +81,13 @@ def _fetch_categories(conn: sqlite3.Connection) -> list[dict[str, Any]]:
 
 
 @router.get("/stores")
-def list_stores(q: str | None = Query(default=None)) -> list[dict[str, Any]]:
+def list_stores(q: str | None = Query(default=None)) -> dict[str, Any]:
     """公开店铺列表：仅返回已审核且启用的店铺，支持名称、描述和分类搜索。"""
     db = _db_module()
     conn = db.get_connection()
     try:
         conn.row_factory = sqlite3.Row
-        return _fetch_stores(conn, q.strip() if q else None)
+        return {"items": _fetch_stores(conn, q.strip() if q else None)}
     finally:
         conn.close()
 
