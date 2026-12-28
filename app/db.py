@@ -1,0 +1,341 @@
+"""苍穹外卖数据层（WP3）：唯一 sqlite3.connect() 出口与九表幂等初始化。
+
+职责边界（repo_layout）：
+    * get_connection()  —— APP_DB_PATH 覆盖、WAL、foreign_keys=ON、busy_timeout
+    * transaction()     —— BEGIN IMMEDIATE → COMMIT / 异常 ROLLBACK
+    * init_db(conn)     —— 幂等建九表与索引并写入种子数据
+    * now_iso()         —— ISO-8601 时间戳（UTC 偏移）
+    * hash_password()   —— PBKDF2-HMAC-SHA256 加盐哈希（种子口令）
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import secrets
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Iterator
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+DEFAULT_DB_PATH = BASE_DIR / "sky.db"
+
+PBKDF2_ITERATIONS = 240000
+BUSY_TIMEOUT_MS = 5000
+PAY_EXPIRE_MINUTES = 15
+
+TABLE_NAMES: tuple[str, ...] = (
+    "users",
+    "merchants",
+    "categories",
+    "dishes",
+    "cart_items",
+    "orders",
+    "order_items",
+    "payments",
+    "audit_logs",
+)
+
+_DDL_STATEMENTS: tuple[str, ...] = (
+    "CREATE TABLE IF NOT EXISTS users ("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE, "
+    "password_hash TEXT NOT NULL, salt TEXT NOT NULL, "
+    "role TEXT NOT NULL DEFAULT 'customer', enabled INTEGER NOT NULL DEFAULT 1, "
+    "created_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(username)",
+    "CREATE TABLE IF NOT EXISTS merchants ("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL UNIQUE REFERENCES users(id), "
+    "store_name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', "
+    "review_status TEXT NOT NULL DEFAULT 'pending', reject_reason TEXT, "
+    "enabled INTEGER NOT NULL DEFAULT 1, business_status TEXT NOT NULL DEFAULT 'open', "
+    "created_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_merchants_user_id ON merchants(user_id)",
+    "CREATE INDEX IF NOT EXISTS idx_merchants_review_enabled ON merchants(review_status, enabled)",
+    "CREATE TABLE IF NOT EXISTS categories ("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, sort INTEGER NOT NULL DEFAULT 0, "
+    "status TEXT NOT NULL DEFAULT 'enabled', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS idx_categories_status_sort ON categories(status, sort)",
+    "CREATE TABLE IF NOT EXISTS dishes ("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, store_id INTEGER NOT NULL REFERENCES merchants(id), "
+    "category_id INTEGER NOT NULL REFERENCES categories(id), name TEXT NOT NULL, "
+    "price INTEGER NOT NULL, description TEXT NOT NULL DEFAULT '', spec TEXT NOT NULL DEFAULT 'standard', "
+    "on_sale INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS idx_dishes_store_onsale ON dishes(store_id, on_sale)",
+    "CREATE INDEX IF NOT EXISTS idx_dishes_store_name_spec ON dishes(store_id, name, spec)",
+    "CREATE TABLE IF NOT EXISTS cart_items ("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id), "
+    "store_id INTEGER NOT NULL REFERENCES merchants(id), dish_id INTEGER NOT NULL REFERENCES dishes(id), "
+    "spec TEXT NOT NULL, quantity INTEGER NOT NULL, created_at TEXT NOT NULL, "
+    "UNIQUE(user_id, store_id, dish_id, spec))",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_cart_items_quad ON cart_items(user_id, store_id, dish_id, spec)",
+    "CREATE INDEX IF NOT EXISTS idx_cart_items_user ON cart_items(user_id)",
+    "CREATE TABLE IF NOT EXISTS orders ("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, order_no TEXT NOT NULL UNIQUE, "
+    "user_id INTEGER NOT NULL REFERENCES users(id), store_id INTEGER NOT NULL REFERENCES merchants(id), "
+    "address TEXT NOT NULL, contact TEXT NOT NULL, total_amount INTEGER NOT NULL, status TEXT NOT NULL, "
+    "idempotency_key TEXT NOT NULL UNIQUE, cancel_reason TEXT, pay_expire_at TEXT NOT NULL, "
+    "created_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_order_no ON orders(order_no)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_idempotency_key ON orders(idempotency_key)",
+    "CREATE INDEX IF NOT EXISTS idx_orders_user_status ON orders(user_id, status)",
+    "CREATE INDEX IF NOT EXISTS idx_orders_store_status ON orders(store_id, status)",
+    "CREATE TABLE IF NOT EXISTS order_items ("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER NOT NULL REFERENCES orders(id), "
+    "dish_id INTEGER NOT NULL REFERENCES dishes(id), dish_name TEXT NOT NULL, "
+    "price INTEGER NOT NULL, unit_price_snapshot INTEGER NOT NULL, spec TEXT NOT NULL, "
+    "quantity INTEGER NOT NULL, created_at TEXT NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS idx_order_items_order ON order_items(order_id)",
+    "CREATE TABLE IF NOT EXISTS payments ("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER NOT NULL REFERENCES orders(id), "
+    "user_id INTEGER NOT NULL REFERENCES users(id), amount INTEGER NOT NULL, "
+    "idempotency_key TEXT NOT NULL UNIQUE, result TEXT NOT NULL, status TEXT NOT NULL, "
+    "created_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_idempotency_key ON payments(idempotency_key)",
+    "CREATE INDEX IF NOT EXISTS idx_payments_order_status ON payments(order_id, status)",
+    "CREATE TABLE IF NOT EXISTS audit_logs ("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, actor_user_id INTEGER NOT NULL, actor_role TEXT NOT NULL, "
+    "action TEXT NOT NULL, target_type TEXT NOT NULL, target_id TEXT NOT NULL, result TEXT NOT NULL, "
+    "detail TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at)",
+)
+
+# 种子全局分类：判定键为 name。
+_SEED_CATEGORIES: tuple[tuple[str, int], ...] = (
+    ("热销", 10),
+    ("川菜", 20),
+    ("粤菜", 30),
+    ("饮品", 40),
+)
+
+# 种子商家：判定键为关联 users.username。
+_SEED_MERCHANTS: tuple[dict[str, object], ...] = (
+    {
+        "username": "merchant1",
+        "password": "merchant123",
+        "store_name": "川味人家",
+        "description": "地道川菜，麻辣鲜香",
+        "review_status": "approved",
+        "business_status": "open",
+        "enabled": 1,
+    },
+    {
+        "username": "merchant2",
+        "password": "merchant123",
+        "store_name": "粤鲜小馆",
+        "description": "广式小炒，清淡鲜美",
+        "review_status": "approved",
+        "business_status": "open",
+        "enabled": 1,
+    },
+    {
+        "username": "merchant3",
+        "password": "merchant123",
+        "store_name": "待审小铺",
+        "description": "入驻审核演示店铺",
+        "review_status": "pending",
+        "business_status": "open",
+        "enabled": 1,
+    },
+)
+
+_SEED_ADMIN: dict[str, object] = {"username": "admin", "password": "admin123"}
+_SEED_CUSTOMERS: tuple[dict[str, object], ...] = (
+    {"username": "customer1", "password": "customer123"},
+    {"username": "customer2", "password": "customer123"},
+)
+
+# 种子菜品：判定键 (store_id, name, spec)，价格以整型「分」计。
+_SEED_DISHES: tuple[dict[str, object], ...] = (
+    {"store": "merchant1", "category": "川菜", "name": "宫保鸡丁", "price": 2800, "on_sale": 1},
+    {"store": "merchant1", "category": "川菜", "name": "麻婆豆腐", "price": 1800, "on_sale": 1},
+    {"store": "merchant1", "category": "饮品", "name": "酸梅汤", "price": 800, "on_sale": 1},
+    {"store": "merchant2", "category": "粤菜", "name": "白切鸡", "price": 3800, "on_sale": 1},
+    {"store": "merchant2", "category": "粤菜", "name": "豉汁排骨", "price": 3200, "on_sale": 1},
+    {"store": "merchant2", "category": "饮品", "name": "冻柠茶", "price": 1000, "on_sale": 0},
+    {"store": "merchant3", "category": "热销", "name": "招牌炒饭", "price": 2000, "on_sale": 1},
+)
+
+# 与 app/auth.py 同口径的口令派生，仅在种子首次插入时生成。
+def hash_password(password: str) -> tuple[str, str]:
+    """派生 PBKDF2-HMAC-SHA256 口令摘要与随机盐。"""
+    salt_hex = secrets.token_bytes(16).hex()
+    digest = hashlib.pbkdf2_hmac(
+        "sha256", password.encode("utf-8"), salt_hex.encode("utf-8"), PBKDF2_ITERATIONS
+    ).hex()
+    return digest, salt_hex
+
+
+def now_iso() -> str:
+    """返回可被 datetime.fromisoformat 解析的 ISO-8601 时间戳。"""
+    return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+def pay_expire_at_from(created_at: str) -> str:
+    """按 created_at 派生支付过期时间（+15 分钟），保持 ISO-8601。"""
+    base = datetime.fromisoformat(created_at)
+    return (base + timedelta(minutes=PAY_EXPIRE_MINUTES)).isoformat(timespec="seconds")
+
+
+def get_connection(db_path: str | os.PathLike[str] | None = None) -> sqlite3.Connection:
+    """唯一 sqlite3.connect() 出口：APP_DB_PATH 覆盖、WAL、外键与忙等。"""
+    if db_path is None:
+        raw = os.environ.get("APP_DB_PATH")
+        target = Path(raw).expanduser() if raw else DEFAULT_DB_PATH
+    else:
+        target = Path(db_path).expanduser()
+    if str(target) != ":memory:":
+        target.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(target), timeout=BUSY_TIMEOUT_MS / 1000.0)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 5000")
+    conn.execute("PRAGMA journal_mode = WAL")
+    return conn
+
+
+def init_schema(conn: sqlite3.Connection) -> None:
+    """幂等创建九表与索引。"""
+    for statement in _DDL_STATEMENTS:
+        conn.execute(statement)
+    conn.commit()
+
+
+@contextmanager
+def transaction(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
+    """原子事务：BEGIN IMMEDIATE → COMMIT；异常自动 ROLLBACK。"""
+    already_in_transaction = conn.in_transaction
+    if not already_in_transaction:
+        conn.execute("BEGIN IMMEDIATE")
+    try:
+        yield conn
+    except BaseException:
+        if not already_in_transaction:
+            conn.rollback()
+        raise
+    else:
+        if not already_in_transaction:
+            conn.commit()
+
+
+def _seed_category_ids(conn: sqlite3.Connection) -> dict[str, int]:
+    mapping: dict[str, int] = {}
+    for name, sort in _SEED_CATEGORIES:
+        row = conn.execute("SELECT id FROM categories WHERE name = ?", (name,)).fetchone()
+        if row is None:
+            created_at = now_iso()
+            cur = conn.execute(
+                "INSERT INTO categories (name, sort, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+                (name, sort, "enabled", created_at, created_at),
+            )
+            mapping[name] = int(cur.lastrowid)
+        else:
+            mapping[name] = int(row["id"])
+    return mapping
+
+
+def _seed_user(conn: sqlite3.Connection, username: str, password: str, role: str) -> int:
+    row = conn.execute("SELECT id FROM users WHERE username = ?", (username,)).fetchone()
+    if row is not None:
+        return int(row["id"])
+    password_hash, salt = hash_password(password)
+    created_at = now_iso()
+    cur = conn.execute(
+        "INSERT INTO users (username, password_hash, salt, role, enabled, created_at, updated_at) "
+        "VALUES (?, ?, ?, ?, 1, ?, ?)",
+        (username, password_hash, salt, role, created_at, created_at),
+    )
+    return int(cur.lastrowid)
+
+
+def _seed_merchants(conn: sqlite3.Connection) -> dict[str, int]:
+    mapping: dict[str, int] = {}
+    for spec in _SEED_MERCHANTS:
+        username = str(spec["username"])
+        user_id = _seed_user(conn, username, str(spec["password"]), "merchant")
+        row = conn.execute("SELECT id FROM merchants WHERE user_id = ?", (user_id,)).fetchone()
+        if row is None:
+            created_at = now_iso()
+            cur = conn.execute(
+                "INSERT INTO merchants (user_id, store_name, description, review_status, reject_reason, "
+                "enabled, business_status, created_at, updated_at) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)",
+                (
+                    user_id,
+                    str(spec["store_name"]),
+                    str(spec["description"]),
+                    str(spec["review_status"]),
+                    int(spec["enabled"]),
+                    str(spec["business_status"]),
+                    created_at,
+                    created_at,
+                ),
+            )
+            mapping[username] = int(cur.lastrowid)
+        else:
+            mapping[username] = int(row["id"])
+    return mapping
+
+
+def _seed_dishes(
+    conn: sqlite3.Connection,
+    store_ids: dict[str, int],
+    category_ids: dict[str, int],
+) -> int:
+    inserted = 0
+    for spec in _SEED_DISHES:
+        store_id = store_ids[str(spec["store"])]
+        category_id = category_ids[str(spec["category"])]
+        name = str(spec["name"])
+        row = conn.execute(
+            "SELECT id FROM dishes WHERE store_id = ? AND name = ? AND spec = ?",
+            (store_id, name, "standard"),
+        ).fetchone()
+        if row is None:
+            created_at = now_iso()
+            conn.execute(
+                "INSERT INTO dishes (store_id, category_id, name, price, description, spec, on_sale, "
+                "created_at, updated_at) VALUES (?, ?, ?, ?, '', 'standard', ?, ?, ?)",
+                (store_id, category_id, name, int(spec["price"]), int(spec["on_sale"]), created_at, created_at),
+            )
+            inserted += 1
+    return inserted
+
+
+def init_db(conn: sqlite3.Connection) -> dict[str, int]:
+    """幂等建表并写入种子数据，多次调用不翻倍。
+
+    返回各表行数统计，便于启动日志与测试断言。
+    """
+    init_schema(conn)
+    with transaction(conn):
+        _seed_user(conn, str(_SEED_ADMIN["username"]), str(_SEED_ADMIN["password"]), "admin")
+        for customer in _SEED_CUSTOMERS:
+            _seed_user(conn, str(customer["username"]), str(customer["password"]), "customer")
+        category_ids = _seed_category_ids(conn)
+        store_ids = _seed_merchants(conn)
+        _seed_dishes(conn, store_ids, category_ids)
+    return table_counts(conn)
+
+
+def table_counts(conn: sqlite3.Connection) -> dict[str, int]:
+    """返回九张核心表的记录数，用于幂等验证。"""
+    rows = conn.execute(
+        "SELECT 'users' AS name, COUNT(*) AS n FROM users "
+        "UNION ALL SELECT 'merchants', COUNT(*) FROM merchants "
+        "UNION ALL SELECT 'categories', COUNT(*) FROM categories "
+        "UNION ALL SELECT 'dishes', COUNT(*) FROM dishes "
+        "UNION ALL SELECT 'cart_items', COUNT(*) FROM cart_items "
+        "UNION ALL SELECT 'orders', COUNT(*) FROM orders "
+        "UNION ALL SELECT 'order_items', COUNT(*) FROM order_items "
+        "UNION ALL SELECT 'payments', COUNT(*) FROM payments "
+        "UNION ALL SELECT 'audit_logs', COUNT(*) FROM audit_logs"
+    ).fetchall()
+    return {row["name"]: int(row["n"]) for row in rows}
+
+
+def bootstrap(db_path: str | os.PathLike[str] | None = None) -> sqlite3.Connection:
+    """打开连接并完成幂等初始化，返回可用连接。"""
+    conn = get_connection(db_path)
+    init_db(conn)
+    return conn
