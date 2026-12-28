@@ -79,7 +79,7 @@ def _fetch_categories(conn: sqlite3.Connection) -> list[dict[str, Any]]:
 
 
 @router.get("/stores")
-def list_stores(q: str | None = Query(default=None)) -> list[dict[str, Any]]:
+def list_stores(q: str | None = Query(default=None)) -> dict[str, Any]:
     """公开店铺列表：仅返回 review_status='approved' 且 enabled=1 的店铺。
 
     q 为可选关键词，按 store_name 模糊匹配。
@@ -88,7 +88,7 @@ def list_stores(q: str | None = Query(default=None)) -> list[dict[str, Any]]:
     conn = db.get_connection()
     try:
         conn.row_factory = sqlite3.Row
-        return _fetch_stores(conn, q.strip() if q else None)
+        return {"items": _fetch_stores(conn, q.strip() if q else None)}
     finally:
         conn.close()
 
@@ -112,7 +112,7 @@ def get_store(store_id: int) -> dict[str, Any]:
 
 
 @router.get("/stores/{store_id}/menu")
-def get_store_menu(store_id: int) -> list[dict[str, Any]]:
+def get_store_menu(store_id: int) -> dict[str, Any]:
     """店铺菜单：仅返回 on_sale=1 的菜品，价格为整型分。"""
     db = _db_module()
     conn = db.get_connection()
@@ -121,18 +121,18 @@ def get_store_menu(store_id: int) -> list[dict[str, Any]]:
         store = _fetch_store_detail(conn, store_id)
         if store is None:
             raise HTTPException(status_code=404, detail="店铺不存在")
-        return _fetch_menu(conn, store_id)
+        return {"items": _fetch_menu(conn, store_id)}
     finally:
         conn.close()
 
 
 @router.get("/categories")
-def list_categories() -> list[dict[str, Any]]:
+def list_categories() -> dict[str, Any]:
     """公开分类列表：仅返回 status='enabled' 的全局分类。"""
     db = _db_module()
     conn = db.get_connection()
     try:
         conn.row_factory = sqlite3.Row
-        return _fetch_categories(conn)
+        return {"items": _fetch_categories(conn)}
     finally:
         conn.close()
