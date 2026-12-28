@@ -253,7 +253,7 @@
       input = document.createElement('input');
       input.id = 'dialog-input';
       input.className = 'field__input';
-      input.type = 'text';
+      input.type = config.inputType || 'text';
       input.required = true;
       errorNode = document.createElement('p');
       errorNode.className = 'field__error';
@@ -264,6 +264,31 @@
       field.appendChild(input);
       field.appendChild(errorNode);
       dialog.appendChild(field);
+    }
+
+    var secondInput = null;
+    var secondErrorNode = null;
+    if (config.secondInputLabel) {
+      var secondField = document.createElement('div');
+      secondField.className = 'field';
+      var secondLabel = document.createElement('label');
+      secondLabel.className = 'field__label';
+      secondLabel.setAttribute('for', 'dialog-second-input');
+      secondLabel.textContent = config.secondInputLabel;
+      secondInput = document.createElement('input');
+      secondInput.id = 'dialog-second-input';
+      secondInput.className = 'field__input';
+      secondInput.type = 'text';
+      secondInput.required = true;
+      secondErrorNode = document.createElement('p');
+      secondErrorNode.className = 'field__error';
+      secondErrorNode.id = 'dialog-second-input-error';
+      secondErrorNode.hidden = true;
+      secondInput.setAttribute('aria-describedby', 'dialog-second-input-error');
+      secondField.appendChild(secondLabel);
+      secondField.appendChild(secondInput);
+      secondField.appendChild(secondErrorNode);
+      dialog.appendChild(secondField);
     }
 
     var actions = document.createElement('div');
@@ -291,9 +316,25 @@
         input.focus();
         return;
       }
+      if (input) {
+        errorNode.hidden = true;
+        input.classList.remove('field__input--invalid');
+      }
+      if (secondInput && !secondInput.value.trim()) {
+        secondErrorNode.hidden = false;
+        secondErrorNode.textContent = config.secondInputErrorText || '请输入必填内容';
+        secondInput.classList.add('field__input--invalid');
+        secondInput.focus();
+        return;
+      }
+      if (secondInput) {
+        secondErrorNode.hidden = true;
+        secondInput.classList.remove('field__input--invalid');
+      }
+      var secondValue = secondInput ? secondInput.value : null;
       closeDialog();
       if (config.onConfirm) {
-        config.onConfirm(value);
+        config.onConfirm(value, secondValue);
       }
     });
     actions.appendChild(confirmBtn);
@@ -470,7 +511,7 @@
   }
 
   function renderAccount() {
-    var box = $('#account-bar');
+    var box = $('#auth-area');
     clear(box);
     if (state.user) {
       box.appendChild(el('span', 'account-bar__name', state.user.username));
@@ -575,6 +616,7 @@
       title: mode === 'register' ? '设置密码' : '输入密码',
       message: '账号：' + username + '，请输入 6~32 位密码。',
       inputLabel: '密码',
+      inputType: 'password',
       confirmText: mode === 'register' ? '注册' : '登录',
       inputErrorText: '密码不能为空',
       onConfirm: function (password) {
@@ -888,22 +930,11 @@
       title: '确认下单',
       message: '合计 ¥' + formatMoney(total) + '，请填写配送地址与联系方式。',
       inputLabel: '配送地址',
-      confirmText: '提交订单',
       inputErrorText: '配送地址不能为空',
-      onConfirm: function (address) {
-        openContactDialog(address, storeId, total);
-      }
-    });
-  }
-
-  function openContactDialog(address, storeId, total) {
-    openDialog({
-      title: '填写联系方式',
-      message: '地址：' + address,
-      inputLabel: '联系方式',
+      secondInputLabel: '联系方式',
+      secondInputErrorText: '联系方式不能为空',
       confirmText: '提交订单',
-      inputErrorText: '联系方式不能为空',
-      onConfirm: function (contact) {
+      onConfirm: function (address, contact) {
         submitOrder(address, contact, storeId, total);
       }
     });
@@ -1101,9 +1132,51 @@
         wrap.appendChild(emptyState('本店暂无订单。'));
         return;
       }
-      orders.forEach(function (order) {
-        wrap.appendChild(merchantOrderCard(order));
+      var columns = [
+        {status: 'pending_pay', title: '待支付'},
+        {status: 'pending_accept', title: '待接单'},
+        {status: 'accepted', title: '已接单'},
+        {status: 'delivering', title: '配送中'},
+        {status: 'completed', title: '已完成'},
+        {status: 'cancelled', title: '已取消'}
+      ];
+      var grouped = {};
+      var known = {};
+      columns.forEach(function (col) {
+        grouped[col.status] = [];
+        known[col.status] = true;
       });
+      var others = [];
+      orders.forEach(function (order) {
+        var status = order && order.status;
+        if (known[status]) {
+          grouped[status].push(order);
+        } else {
+          others.push(order);
+        }
+      });
+      var renderCols = columns.slice();
+      if (others.length) {
+        renderCols.push({status: 'other', title: '其他'});
+        grouped.other = others;
+      }
+      var board = el('div', 'merchant-board');
+      renderCols.forEach(function (col) {
+        var columnEl = el('section', 'merchant-board__column');
+        columnEl.setAttribute('data-status', col.status);
+        columnEl.appendChild(el('h2', 'merchant-board__title', col.title + '（' + grouped[col.status].length + '）'));
+        var listEl = el('div', 'stack merchant-board__list');
+        if (!grouped[col.status].length) {
+          listEl.appendChild(emptyState('暂无' + col.title + '订单'));
+        } else {
+          grouped[col.status].forEach(function (order) {
+            listEl.appendChild(merchantOrderCard(order));
+          });
+        }
+        columnEl.appendChild(listEl);
+        board.appendChild(columnEl);
+      });
+      wrap.appendChild(board);
     }).catch(function (error) {
       clear(wrap);
       wrap.appendChild(errorState((error && error.message) || '订单看板加载失败', function () {
@@ -1192,8 +1265,9 @@
     form.appendChild(priceInput.field);
     form.appendChild(button('新增菜品', 'btn--primary', function () {
       var name = nameInput.input.value.trim();
-      var price = parseInt(priceInput.input.value, 10);
-      if (!name || !isFinite(price) || price < 0) {
+      var priceText = priceInput.input.value;
+      var price = Number(priceText);
+      if (!name || !/^\d+$/.test(priceText) || !Number.isSafeInteger(price) || price < 0) {
         showToast('请填写菜品名称与合法价格（分）', 'error');
         return;
       }
@@ -1246,6 +1320,55 @@
     card.appendChild(el('h2', 'card__title', dish.name));
     card.appendChild(el('p', 'price-text', '¥' + formatMoney(dish.price)));
     card.appendChild(el('p', 'card__desc', dish.on_sale ? '在售中' : '已下架'));
+    var editor = el('div', 'form');
+    editor.hidden = true;
+    var nameInput = textInput('edit-dish-name-' + dish.id, '菜品名称');
+    var priceInput = textInput('edit-dish-price-' + dish.id, '价格（分，整数）');
+    nameInput.input.value = dish.name || '';
+    priceInput.input.value = String(dish.price);
+    editor.appendChild(nameInput.field);
+    editor.appendChild(priceInput.field);
+    var saveButton = button('保存', 'btn--primary', function () {
+      var name = nameInput.input.value.trim();
+      var priceText = priceInput.input.value.trim();
+      var price = Number(priceText);
+      if (!name || !/^\d+$/.test(priceText) || !Number.isSafeInteger(price)) {
+        showToast('请填写菜品名称与合法价格（分）', 'error');
+        return;
+      }
+      saveButton.disabled = true;
+      apiPatch('/merchant/dishes/' + dish.id, {name: name, price: price}).then(function () {
+        showToast('菜品已更新', 'info');
+        render();
+      }).catch(function (error) {
+        saveButton.disabled = false;
+        handleApiError(error);
+      });
+    });
+    editor.appendChild(saveButton);
+    editor.appendChild(button('取消编辑', 'btn--secondary', function () {
+      editor.hidden = true;
+    }));
+    card.appendChild(button('编辑', 'btn--secondary', function () {
+      editor.hidden = false;
+      nameInput.input.focus();
+    }));
+    card.appendChild(editor);
+    card.appendChild(button('删除', 'btn--secondary', function () {
+      openDialog({
+        title: '删除菜品',
+        message: '确认删除该菜品吗？',
+        confirmText: '确认删除',
+        onConfirm: function () {
+          apiRequest('DELETE', '/merchant/dishes/' + dish.id).then(function () {
+            showToast('菜品已删除', 'info');
+            render();
+          }).catch(function (error) {
+            handleApiError(error);
+          });
+        }
+      });
+    }));
     card.appendChild(button(dish.on_sale ? '下架' : '上架', 'btn--secondary', function () {
       apiPatch('/merchant/dishes/' + dish.id, {on_sale: dish.on_sale ? 0 : 1}).then(function () {
         showToast('菜品状态已更新', 'info');
@@ -1377,7 +1500,8 @@
     var card = el('article', 'card');
     card.appendChild(el('h2', 'card__title', category.name));
     card.appendChild(el('p', 'card__desc', '排序：' + (category.sort || 0)));
-    card.appendChild(el('p', 'card__desc', category.status === 'enabled' ? '已启用' : '已停用（软停用）'));
+    var enabled = Boolean(category.enabled);
+    card.appendChild(el('p', 'card__desc', enabled ? '已启用' : '已停用（软停用）'));
     var actions = el('div', 'action-bar');
     actions.appendChild(button('编辑', 'btn--secondary', function () {
       openDialog({
@@ -1396,9 +1520,9 @@
         }
       });
     }));
-    actions.appendChild(button(category.status === 'enabled' ? '软停用' : '启用', 'btn--secondary', function () {
+    actions.appendChild(button(enabled ? '软停用' : '启用', 'btn--secondary', function () {
       apiPatch('/admin/categories/' + category.id, {
-        status: category.status === 'enabled' ? 'disabled' : 'enabled'
+        enabled: enabled ? 0 : 1
       }).then(function () {
         showToast('分类状态已更新', 'info');
         render();
@@ -1446,7 +1570,7 @@
     state.route = parseHash();
     renderNav();
     renderAccount();
-    var main = $('#app-main');
+    var main = $('#main-content');
     clear(main);
     var route = state.route;
     if (route.name === 'stores') {

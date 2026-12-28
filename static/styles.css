@@ -22,7 +22,7 @@
   --color-text-muted: #4b5563;
   --color-price: #dc2626;
   --color-error: #dc2626;
-  --color-error-bg: #fef2f2;
+  --color-error-bg: #ffffff;
   --color-error-border: #dc2626;
   --color-primary: #2563eb;
   --color-primary-hover: #1d4ed8;
@@ -154,14 +154,9 @@ img {
  * 3. 焦点可见性（所有可聚焦控件统一 2px #2563EB 焦点环）
  * ------------------------------------------------------------------ */
 
-:focus-visible {
+:focus {
   outline: var(--focus-ring);
   outline-offset: var(--focus-ring-offset);
-}
-
-/* 兼容不支持 :focus-visible 的环境，仍保留可见焦点环 */
-:focus:not(:focus-visible) {
-  outline: none;
 }
 
 button:focus-visible,
@@ -302,10 +297,6 @@ a:focus-visible,
   max-width: var(--content-max-width);
   margin: 0 auto;
   padding: var(--space-5) var(--space-4) var(--space-7);
-}
-
-.page:focus {
-  outline: none;
 }
 
 .page-header {
@@ -622,6 +613,10 @@ a:focus-visible,
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
+}
+
+.form[hidden] {
+  display: none;
 }
 
 .field {
@@ -1133,6 +1128,40 @@ a:focus-visible,
     scroll-behavior: auto !important;
   }
 }
+
+/* 前端渲染类与现有视觉体系的对应关系 */
+.nav__link { display: inline-flex; align-items: center; min-height: var(--control-min-height); padding: var(--space-2) var(--space-3); color: var(--color-text-secondary); border-radius: var(--radius-md); }
+.btn--primary { background: var(--color-primary); border-color: var(--color-primary); color: var(--color-primary-text); }
+.btn--primary:hover:not(:disabled) { background: var(--color-primary-hover); color: var(--color-primary-text); }
+.card__title { font-size: var(--font-size-h3); margin-bottom: var(--space-2); }
+.card__desc { color: var(--color-text-secondary); font-size: var(--font-size-small); margin-bottom: var(--space-3); }
+.price-text { color: var(--color-price); font-weight: 700; }
+.field__label { font-size: var(--font-size-small); font-weight: 600; }
+.field__input { width: 100%; min-height: var(--control-min-height); padding: var(--space-2) var(--space-3); border: 1px solid var(--color-border-strong); border-radius: var(--radius-md); font: inherit; }
+.field__input--invalid { border-color: var(--color-error); }
+.field__error { color: var(--color-error); font-size: var(--font-size-error); }
+.qty-row, .action-bar, .search-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.qty-input { width: 5rem; }
+.store-list, .menu-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: var(--space-4); }
+.category-bar { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-4); }
+.category-bar__tab { min-height: var(--control-min-height); padding: var(--space-2) var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); cursor: pointer; }
+.category-bar__tab--active { background: var(--color-primary); color: var(--color-primary-text); }
+.badge--ok { background: var(--color-success-bg); color: var(--color-success); border-color: var(--color-success); }
+.badge--muted { background: var(--color-surface-alt); color: var(--color-text-muted); border-color: var(--color-border); }
+.toast--error, .error-state, .cancel-banner { color: var(--color-error); background: var(--color-error-bg); }
+.toast--success { color: var(--color-success); background: var(--color-success-bg); }
+.toast--warning { color: var(--color-warning); background: var(--color-warning-bg); }
+.toast--info { color: var(--color-info); background: var(--color-info-bg); }
+#modal-root:not([hidden]):not(:empty) { position: fixed; inset: 0; z-index: 200; display: flex; align-items: center; justify-content: center; padding: var(--space-4); background: var(--color-overlay); }
+.dialog { width: 100%; max-width: 520px; max-height: 85vh; overflow-y: auto; background: var(--color-surface); border-radius: var(--radius-lg); box-shadow: var(--shadow-modal); padding: var(--space-5); }
+.dialog__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-4); }
+.merchant-board { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: var(--space-4); align-items: start; }
+.merchant-board__column { background: var(--color-surface-alt); border: 1px solid var(--color-border); border-radius: var(--radius-lg); padding: var(--space-3); min-width: 0; }
+.merchant-board__title { font-size: var(--font-size-h3); margin: 0 0 var(--space-3); padding-bottom: var(--space-2); border-bottom: 1px solid var(--color-border); }
+.merchant-board__list { gap: var(--space-3); min-width: 0; }
+.merchant-board .card { min-width: 0; overflow-wrap: break-word; }
+.merchant-board .btn { min-width: var(--control-min-width); min-height: var(--control-min-height); max-width: 100%; }
+@media (max-width: 1024px) { .store-list, .menu-list, .merchant-board { grid-template-columns: 1fr; } }
 
 /* ------------------------------------------------------------------
  * 22. 打印样式（订单详情等）
