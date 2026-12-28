@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import secrets
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any
 
 PAY_TIMEOUT_CANCEL_REASON = "支付超时自动取消"
@@ -52,16 +52,17 @@ def now_iso() -> str:
 
 
 def pay_expire_at_from(created_at: str) -> str:
-    """由 created_at 派生支付过期时间（+15 分钟），保持同一时区语义。"""
-    base = datetime.fromisoformat(created_at)
-    return (base + timedelta(minutes=PAY_WINDOW_MINUTES)).isoformat()
+    """复用数据层的支付截止时间计算。"""
+    return _db_module().pay_expire_at_from(created_at)
 
 
 def _is_expired(pay_expire_at: str, now: datetime | None = None) -> bool:
     current = now or datetime.now(timezone.utc)
     expire = datetime.fromisoformat(pay_expire_at)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=expire.tzinfo or timezone.utc)
     if expire.tzinfo is None:
-        expire = expire.replace(tzinfo=current.tzinfo or timezone.utc)
+        expire = expire.replace(tzinfo=current.tzinfo)
     return current > expire
 
 
@@ -375,10 +376,9 @@ def cancel_order(conn: Any, order_id: int, user_id: int) -> dict[str, Any]:
         raise conflict()
     payment_status: str | None = None
     if status == STATUS_PENDING_ACCEPT:
-        conn.execute(
-            "UPDATE payments SET status = 'refunded', updated_at = ? WHERE order_id = ? AND status = 'success'",
-            (now_iso(), order_id),
-        )
+        from app.payment_service import refund_payment_for_order
+
+        refund_payment_for_order(conn, order_id, now_iso())
         payment_status = "refunded"
     updated = _fetch_order(conn, order_id)
     if updated is None:
@@ -415,10 +415,9 @@ def apply_transition(conn: Any, order_id: int, action: str, reason: str | None =
     if cursor.rowcount == 0:
         raise conflict()
     if action == "reject":
-        conn.execute(
-            "UPDATE payments SET status = 'refunded', updated_at = ? WHERE order_id = ? AND status = 'success'",
-            (now_iso(), order_id),
-        )
+        from app.payment_service import refund_payment_for_order
+
+        refund_payment_for_order(conn, order_id, now_iso())
     updated = _fetch_order(conn, order_id)
     if updated is None:
         raise not_found()
