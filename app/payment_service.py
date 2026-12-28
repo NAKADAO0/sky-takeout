@@ -105,13 +105,10 @@ def _load_order(conn: sqlite3.Connection, order_id: int) -> sqlite3.Row | None:
 
 
 def _is_expired(order: sqlite3.Row | dict[str, Any], now: str) -> bool:
-    """判断订单支付是否已超时（ISO-8601 禁止字典序比较）。"""
-    try:
-        expire_at = datetime.fromisoformat(str(order["pay_expire_at"]))
-        current = datetime.fromisoformat(now)
-    except (TypeError, ValueError):
-        return False
-    return current > expire_at
+    """复用订单服务的支付超时判断。"""
+    from app.order_service import _is_expired as order_is_expired
+
+    return order_is_expired(str(order["pay_expire_at"]), datetime.fromisoformat(now))
 
 
 def _cancel_timeout_locked(
@@ -397,7 +394,16 @@ def pay_order(actor: dict[str, Any], order_id: int, payload: dict[str, Any]) -> 
     if response["outcome"] in errors:
         status, code = errors[response["outcome"]]
         raise HTTPException(status, detail={"code": code, "detail": response["detail"]})
-    return response
+    payment = response["payment"]
+    return {
+        "id": order_id,
+        "status": response["status"],
+        "payment": {
+            "payment_no": f"PAY{int(payment['id'])}",
+            "status": payment["status"],
+            "amount": int(payment["amount"]),
+        },
+    }
 
 
 def cancel_order(
