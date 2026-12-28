@@ -164,12 +164,16 @@ _SEED_DISHES: tuple[dict[str, object], ...] = (
 
 # 与 app/auth.py 同口径的口令派生，仅在种子首次插入时生成。
 def hash_password(password: str) -> tuple[str, str]:
-    """派生 PBKDF2-HMAC-SHA256 口令摘要与随机盐。"""
-    salt_hex = secrets.token_bytes(16).hex()
+    """派生 PBKDF2-HMAC-SHA256 口令摘要与随机盐。
+
+    盐以 16 字节原始数据参与 PBKDF2，再以十六进制文本落库；
+    与 app.auth.verify_password 的 bytes.fromhex(salt) 校验口径一致。
+    """
+    salt = secrets.token_bytes(16)
     digest = hashlib.pbkdf2_hmac(
-        "sha256", password.encode("utf-8"), salt_hex.encode("utf-8"), PBKDF2_ITERATIONS
+        "sha256", password.encode("utf-8"), salt, PBKDF2_ITERATIONS
     ).hex()
-    return digest, salt_hex
+    return digest, salt.hex()
 
 
 def now_iso() -> str:
@@ -264,29 +268,7 @@ def init_schema(conn: sqlite3.Connection) -> None:
                 "CREATE UNIQUE INDEX idx_cart_items_quad ON cart_items(user_id, store_id, dish_id, spec)"
             )
             conn.execute("CREATE INDEX idx_cart_items_user ON cart_items(user_id)")
-        else:
-            indexes = {
-                row["name"] for row in conn.execute("PRAGMA index_list(cart_items)")
-            }
-            unique_quad = any(
-                row["unique"] == 1
-                and [col["name"] for col in conn.execute(
-                    "SELECT name FROM pragma_index_info(?) ORDER BY seqno", (row["name"],)
-                )] == [
-                    "user_id",
-                    "store_id",
-                    "dish_id",
-                    "spec",
-                ]
-                for row in conn.execute("PRAGMA index_list(cart_items)")
-            )
-            if not unique_quad:
-                conn.execute(
-                    "CREATE UNIQUE INDEX IF NOT EXISTS idx_cart_items_quad "
-                    "ON cart_items(user_id, store_id, dish_id, spec)"
-                )
-            if "idx_cart_items_user" not in indexes:
-                conn.execute("CREATE INDEX idx_cart_items_user ON cart_items(user_id)")
+
 
         category_columns = {row[1] for row in conn.execute("PRAGMA table_info(categories)")}
         conn.execute("DROP TRIGGER IF EXISTS wp3_categories_enabled_insert")
@@ -308,7 +290,6 @@ def init_schema(conn: sqlite3.Connection) -> None:
             "BEGIN UPDATE categories SET status = 'disabled', enabled = 0 "
             "WHERE id = NEW.id; END"
         )
-        conn.execute("DROP TRIGGER IF EXISTS wp3_categories_enabled_update")
         conn.execute(
             "CREATE TRIGGER wp3_categories_enabled_update "
             "AFTER UPDATE OF status, enabled ON categories "
