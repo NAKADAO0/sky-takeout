@@ -19,13 +19,12 @@
 
 from __future__ import annotations
 
-import os
 import secrets
 import sqlite3
 from datetime import datetime
 from typing import Any
 
-from app.db import get_connection, now_iso, pay_expire_at_from
+from app.db import get_connection, now_iso
 
 PAYMENT_SUCCESS = "success"
 PAYMENT_FAILED = "failed"
