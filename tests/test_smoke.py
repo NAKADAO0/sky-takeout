@@ -886,7 +886,7 @@ def test_ac_gate_04_1_pytest_branch_coverage_gate():
     assert " error" not in proc.stdout.lower(), proc.stdout
 
     report = subprocess.run(
-        [sys.executable, "-m", "coverage", "report", "--format=json"],
+        [sys.executable, "-m", "coverage", "json", "-o", "-"],
         cwd=str(ROOT),
         capture_output=True,
         text=True,
@@ -929,11 +929,11 @@ def test_ac_gate_06_1_live_http_cold_start(tmp_path: Path):
         status, body, headers = _http_get(f"{base_url}/health")
         assert status == 200, (status, body[:500])
         assert json.loads(body.decode("utf-8")) == {"status": "ok"}
-        assert "application/json" in headers.get("Content-Type", "")
+        assert "application/json" in headers.get("Content-Type", headers.get("content-type", ""))
 
         status, body, headers = _http_get(f"{base_url}/")
         assert status == 200, (status, body[:500])
-        assert "text/html" in headers.get("Content-Type", "")
+        assert "text/html" in headers.get("Content-Type", headers.get("content-type", ""))
         text = body.decode("utf-8", errors="replace").lower()
         assert "<html" in text or "<!doctype html" in text
 
@@ -943,7 +943,7 @@ def test_ac_gate_06_1_live_http_cold_start(tmp_path: Path):
         assert isinstance(payload, (list, dict))
         if isinstance(payload, list):
             assert all(isinstance(item, dict) for item in payload)
-        assert "application/json" in headers.get("Content-Type", "")
+        assert "application/json" in headers.get("Content-Type", headers.get("content-type", ""))
 
         status, _body, _headers = _http_get(f"{base_url}/health")
         assert status == 200
@@ -954,6 +954,9 @@ def test_ac_gate_06_1_live_http_cold_start(tmp_path: Path):
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait(timeout=10)
+        for stream in (proc.stdout, proc.stderr):
+            if stream is not None:
+                stream.close()
         # 诚实边界：此处仅验证冷启动 + HTTP 探活，未覆盖真实进程重启后持久化恢复
         assert proc.returncode is not None
 
@@ -963,7 +966,10 @@ def test_ac_gate_01_1():
     import io
     import tokenize
 
-    files = sorted(ROOT.rglob("*.py"))
+    files = sorted(
+        p for p in ROOT.rglob("*.py")
+        if not any(part in {".worktrees", ".git", "__pycache__", ".pytest_cache"} for part in p.parts)
+    )
     assert files, "未找到需要检查的 Python 文件"
     issues = []
     for path in files:
@@ -1074,7 +1080,7 @@ def test_ac_gate_06_1():
 
             status, body, headers = _http_get(f"{base_url}/")
             assert status == 200, f"/ 返回 {status}: {body!r}"
-            assert headers.get("Content-Type", "").lower().startswith("text/html")
+            assert headers.get("Content-Type", headers.get("content-type", "")).lower().startswith("text/html")
             assert body.strip(), "首页 HTML 为空"
 
             status, body, _headers = _http_get(f"{base_url}/api/v1/stores")
