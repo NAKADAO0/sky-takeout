@@ -192,6 +192,14 @@ def get_connection(db_path: str | os.PathLike[str] | None = None) -> sqlite3.Con
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA busy_timeout = 5000")
     conn.execute("PRAGMA journal_mode = WAL")
+    row = conn.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'users'"
+    ).fetchone()
+    if row is None:
+        try:
+            init_db(conn)
+        except sqlite3.Error:
+            pass
     return conn
 
 
