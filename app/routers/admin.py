@@ -26,7 +26,7 @@ def _get_identity(request: Request) -> dict[str, Any]:
 
 def _require_admin(request: Request) -> dict[str, Any]:
     identity = _get_identity(request)
-    if identity.get("role") != "admin":
+    if identity.get("actor_role") != "admin":
         target_id = request.url.path
         marker = "/merchants/"
         if marker in target_id:
@@ -124,8 +124,8 @@ def _write_audit(actor: dict[str, Any], action: str, target_type: str, target_id
     if writer is None:
         return
     writer(
-        actor_user_id=actor["user_id"],
-        actor_role=actor["role"],
+        actor_user_id=actor["actor_user_id"],
+        actor_role=actor["actor_role"],
         action=action,
         target_type=target_type,
         target_id=target_id,

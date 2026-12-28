@@ -85,8 +85,8 @@ def _write_audit(
 ) -> None:
     """写入审计日志（拒绝/成功均落库）。"""
     _audit.write_audit_log(
-        actor.get("actor_user_id", actor.get("user_id", 0)),
-        actor.get("actor_role", actor.get("role", "merchant")),
+        actor["actor_user_id"],
+        actor["actor_role"],
         action,
         target_type,
         target_id,
