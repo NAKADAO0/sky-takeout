@@ -29,15 +29,13 @@ def _db_module() -> Any:
 def _fetch_stores(
     conn: sqlite3.Connection, keyword: str | None
 ) -> list[dict[str, Any]]:
-    """查询已过审且启用的店铺，按名称、描述或关联分类过滤。"""
+    """查询已过审且启用的店铺，按名称过滤。"""
     if keyword:
         rows = conn.execute(
             "SELECT m.id, m.store_name, m.description, m.business_status, m.review_status, m.enabled "
             "FROM merchants m WHERE m.review_status = 'approved' AND m.enabled = 1 "
-            "AND (m.store_name LIKE ? OR m.description LIKE ? OR EXISTS ("
-            "SELECT 1 FROM dishes d JOIN categories c ON c.id = d.category_id "
-            "WHERE d.store_id = m.id AND c.name LIKE ?)) ORDER BY m.id",
-            (f"%{keyword}%", f"%{keyword}%", f"%{keyword}%"),
+            "AND instr(m.store_name, ?) > 0 ORDER BY m.id",
+            (keyword,),
         ).fetchall()
     else:
         rows = conn.execute(
@@ -59,15 +57,28 @@ def _fetch_store_detail(conn: sqlite3.Connection, store_id: int) -> dict[str, An
 
 
 def _fetch_menu(conn: sqlite3.Connection, store_id: int) -> list[dict[str, Any]]:
-    """查询该店在售菜品，按分类排序值、菜品 id 排序。"""
+    """查询该店在售菜品，按分类组织并排序。"""
     rows = conn.execute(
-        "SELECT d.id, d.category_id, d.name, d.price, d.description, d.spec "
+        "SELECT d.id, d.category_id, d.name, d.price, d.description, d.spec, "
+        "c.name AS category_name "
         "FROM dishes d JOIN categories c ON c.id = d.category_id "
         "WHERE d.store_id = ? AND d.on_sale = 1 "
         "ORDER BY c.sort, c.id, d.id",
         (store_id,),
     ).fetchall()
-    return [dict(row) for row in rows]
+    groups: dict[int, dict[str, Any]] = {}
+    for row in rows:
+        dish = dict(row)
+        category_id = dish["category_id"]
+        category_name = dish.pop("category_name")
+        if category_id not in groups:
+            groups[category_id] = {
+                "category_id": category_id,
+                "category_name": category_name,
+                "items": [],
+            }
+        groups[category_id]["items"].append(dish)
+    return list(groups.values())
 
 
 def _fetch_categories(conn: sqlite3.Connection) -> list[dict[str, Any]]:
@@ -81,13 +92,13 @@ def _fetch_categories(conn: sqlite3.Connection) -> list[dict[str, Any]]:
 
 
 @router.get("/stores")
-def list_stores(q: str | None = Query(default=None)) -> dict[str, Any]:
-    """公开店铺列表：仅返回已审核且启用的店铺，支持名称、描述和分类搜索。"""
+def list_stores(q: str | None = Query(default=None)) -> list[dict[str, Any]]:
+    """公开店铺列表：仅返回已审核且启用的店铺，支持名称搜索。"""
     db = _db_module()
     conn = db.get_connection()
     try:
         conn.row_factory = sqlite3.Row
-        return {"items": _fetch_stores(conn, q.strip() if q else None)}
+        return _fetch_stores(conn, q.strip() if q else None)
     finally:
         conn.close()
 
