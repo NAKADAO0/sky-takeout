@@ -183,6 +183,8 @@ def _insert_order(conn: Any, user_id: int, payload: dict[str, Any], now: str) ->
     if not cart_rows:
         raise validation_error("购物车为空")
     for row in cart_rows:
+        if int(row["store_id"]) != store_id:
+            raise validation_error("购物车菜品不属于该店铺")
         if int(row["on_sale"]) != 1:
             raise validation_error("存在已下架菜品")
         if int(row["store_enabled"]) != 1:
