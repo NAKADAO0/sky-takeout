@@ -116,6 +116,13 @@ def register(payload: RegisterPayload) -> dict[str, Any]:
                 user_id = int(cursor.lastrowid)
         except sqlite3.IntegrityError as exc:
             raise HTTPException(status_code=409, detail="CONFLICT") from exc
+        except sqlite3.OperationalError as exc:
+            if "locked" in str(exc).lower() or "busy" in str(exc).lower():
+                existing = conn.execute("SELECT id FROM users WHERE username = ?", (username,)).fetchone()
+                if existing is not None:
+                    raise HTTPException(status_code=409, detail="CONFLICT") from exc
+                raise HTTPException(status_code=409, detail="CONFLICT") from exc
+            raise
         return {"id": user_id, "username": username, "role": "customer"}
     finally:
         conn.close()
