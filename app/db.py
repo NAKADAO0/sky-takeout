@@ -55,7 +55,8 @@ _DDL_STATEMENTS: tuple[str, ...] = (
     "CREATE INDEX IF NOT EXISTS idx_merchants_review_enabled ON merchants(review_status, enabled)",
     "CREATE TABLE IF NOT EXISTS categories ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, sort INTEGER NOT NULL DEFAULT 0, "
-    "status TEXT NOT NULL DEFAULT 'enabled', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
+    "status TEXT NOT NULL DEFAULT 'enabled', enabled INTEGER NOT NULL DEFAULT 1, "
+    "created_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
     "CREATE INDEX IF NOT EXISTS idx_categories_status_sort ON categories(status, sort)",
     "CREATE TABLE IF NOT EXISTS dishes ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, store_id INTEGER NOT NULL REFERENCES merchants(id), "
@@ -90,6 +91,7 @@ _DDL_STATEMENTS: tuple[str, ...] = (
     "CREATE TABLE IF NOT EXISTS payments ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER NOT NULL REFERENCES orders(id), "
     "user_id INTEGER NOT NULL REFERENCES users(id), amount INTEGER NOT NULL, "
+    "payment_no TEXT NOT NULL UNIQUE, "
     "idempotency_key TEXT NOT NULL UNIQUE, result TEXT NOT NULL, status TEXT NOT NULL, "
     "created_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_idempotency_key ON payments(idempotency_key)",
@@ -198,6 +200,7 @@ def get_connection(db_path: str | os.PathLike[str] | None = None) -> sqlite3.Con
         if missing_tables:
             init_db(conn)
         else:
+            init_schema(conn)
             seed_users = [str(_SEED_ADMIN["username"])]
             seed_users.extend(str(item["username"]) for item in _SEED_CUSTOMERS)
             seed_users.extend(str(item["username"]) for item in _SEED_MERCHANTS)
@@ -221,12 +224,60 @@ def get_connection(db_path: str | os.PathLike[str] | None = None) -> sqlite3.Con
 
 
 def init_schema(conn: sqlite3.Connection) -> None:
-    """幂等创建九表与索引。"""
-    already_in_transaction = conn.in_transaction
-    for statement in _DDL_STATEMENTS:
-        conn.execute(statement)
-    if not already_in_transaction:
-        conn.commit()
+    """幂等创建和迁移表，迁移失败时回滚全部结构变更。"""
+    conn.execute("SAVEPOINT wp3_schema")
+    try:
+        for statement in _DDL_STATEMENTS:
+            conn.execute(statement)
+
+        category_columns = {row[1] for row in conn.execute("PRAGMA table_info(categories)")}
+        if "enabled" not in category_columns:
+            conn.execute("ALTER TABLE categories ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1")
+        conn.execute(
+            "UPDATE categories SET enabled = CASE WHEN status = 'enabled' THEN 1 ELSE 0 END "
+            "WHERE enabled != CASE WHEN status = 'enabled' THEN 1 ELSE 0 END"
+        )
+        conn.execute(
+            "CREATE TRIGGER IF NOT EXISTS wp3_categories_enabled_insert "
+            "AFTER INSERT ON categories "
+            "WHEN NEW.enabled != CASE WHEN NEW.status = 'enabled' THEN 1 ELSE 0 END "
+            "BEGIN UPDATE categories SET enabled = CASE WHEN NEW.status = 'enabled' THEN 1 ELSE 0 END "
+            "WHERE id = NEW.id; END"
+        )
+        conn.execute(
+            "CREATE TRIGGER IF NOT EXISTS wp3_categories_enabled_update "
+            "AFTER UPDATE OF status, enabled ON categories "
+            "WHEN NEW.enabled != CASE WHEN NEW.status = 'enabled' THEN 1 ELSE 0 END "
+            "BEGIN UPDATE categories SET enabled = CASE WHEN NEW.status = 'enabled' THEN 1 ELSE 0 END "
+            "WHERE id = NEW.id; END"
+        )
+
+        payment_columns = {row[1] for row in conn.execute("PRAGMA table_info(payments)")}
+        if "payment_no" not in payment_columns:
+            conn.execute(
+                "CREATE TABLE wp3_payments_migration ("
+                "id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER NOT NULL REFERENCES orders(id), "
+                "user_id INTEGER NOT NULL REFERENCES users(id), amount INTEGER NOT NULL, "
+                "payment_no TEXT NOT NULL UNIQUE, idempotency_key TEXT NOT NULL UNIQUE, "
+                "result TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"
+            )
+            conn.execute(
+                "INSERT INTO wp3_payments_migration "
+                "(id, order_id, user_id, amount, payment_no, idempotency_key, result, status, created_at, updated_at) "
+                "SELECT id, order_id, user_id, amount, 'LEGACY-' || id, "
+                "idempotency_key, result, status, created_at, updated_at FROM payments"
+            )
+            conn.execute("DROP TABLE payments")
+            conn.execute("ALTER TABLE wp3_payments_migration RENAME TO payments")
+            conn.execute(
+                "CREATE UNIQUE INDEX idx_payments_idempotency_key ON payments(idempotency_key)"
+            )
+            conn.execute("CREATE INDEX idx_payments_order_status ON payments(order_id, status)")
+        conn.execute("RELEASE SAVEPOINT wp3_schema")
+    except BaseException:
+        conn.execute("ROLLBACK TO SAVEPOINT wp3_schema")
+        conn.execute("RELEASE SAVEPOINT wp3_schema")
+        raise
 
 
 @contextmanager
