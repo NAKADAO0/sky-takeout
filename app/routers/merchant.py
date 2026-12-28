@@ -48,21 +48,7 @@ class MerchantRoute(APIRoute):
 router = APIRouter(tags=["merchant"], route_class=MerchantRoute)
 
 ALLOWED_ACTIONS: tuple[str, ...] = ("accept", "reject", "deliver", "complete")
-ACTION_TARGET_STATUS: dict[str, str] = {
-    "accept": "pending_accept",
-    "reject": "pending_accept",
-    "deliver": "accepted",
-    "complete": "delivering",
-}
-ACTION_NEXT_STATUS: dict[str, str] = {
-    "accept": "accepted",
-    "reject": "cancelled",
-    "deliver": "delivering",
-    "complete": "completed",
-}
 BUSINESS_STATUSES: tuple[str, ...] = ("open", "closed")
-PAYMENT_SUCCESS: str = "success"
-PAYMENT_REFUNDED: str = "refunded"
 
 
 def _conn() -> sqlite3.Connection:
@@ -240,15 +226,18 @@ def patch_store(payload: StorePatchPayload, request: Request) -> dict[str, Any]:
     if not fields:
         raise _error(400, "VALIDATION_ERROR", "未提供任何可更新字段")
 
+    updates = dict(zip(fields, params))
     now = _db.now_iso()
-    fields.append("updated_at = ?")
-    params.append(now)
-    params.append(merchant_id)
-
     conn = _conn()
-    sql = "UPDATE merchants SET " + ", ".join(fields) + " WHERE id = ?"
     with _db.transaction(conn) as tx:
-        cursor = tx.execute(sql, tuple(params))
+        cursor = tx.execute(
+            """UPDATE merchants SET store_name = COALESCE(?, store_name),
+               description = COALESCE(?, description),
+               business_status = COALESCE(?, business_status), updated_at = ?
+               WHERE id = ?""",
+            (updates.get("store_name = ?"), updates.get("description = ?"),
+             updates.get("business_status = ?"), now, merchant_id),
+        )
         if cursor.rowcount == 0:
             raise _error(404, "NOT_FOUND", "店铺不存在")
         row = tx.execute("SELECT * FROM merchants WHERE id = ?", (merchant_id,)).fetchone()
@@ -361,14 +350,9 @@ def patch_dish(dish_id: int, payload: DishPatchPayload, request: Request) -> dic
     if not fields:
         raise _error(400, "VALIDATION_ERROR", "未提供任何可更新字段")
 
+    updates = dict(zip(fields, params))
     now = _db.now_iso()
-    fields.append("updated_at = ?")
-    params.append(now)
-    params.append(dish_pk)
-    params.append(merchant_id)
-
     conn = _conn()
-    sql = "UPDATE dishes SET " + ", ".join(fields) + " WHERE id = ? AND store_id = ?"
     with _db.transaction(conn) as tx:
         target = tx.execute("SELECT * FROM dishes WHERE id = ?", (dish_pk,)).fetchone()
         if target is None:
@@ -381,7 +365,15 @@ def patch_dish(dish_id: int, payload: DishPatchPayload, request: Request) -> dic
             category = tx.execute("SELECT id FROM categories WHERE id = ?", (payload.category_id,)).fetchone()
             if category is None:
                 raise _error(404, "NOT_FOUND", "分类不存在")
-        cursor = tx.execute(sql, tuple(params))
+        cursor = tx.execute(
+            """UPDATE dishes SET name = COALESCE(?, name), price = COALESCE(?, price),
+               category_id = COALESCE(?, category_id), description = COALESCE(?, description),
+               spec = COALESCE(?, spec), on_sale = COALESCE(?, on_sale), updated_at = ?
+               WHERE id = ? AND store_id = ?""",
+            (updates.get("name = ?"), updates.get("price = ?"), updates.get("category_id = ?"),
+             updates.get("description = ?"), updates.get("spec = ?"), updates.get("on_sale = ?"),
+             now, dish_pk, merchant_id),
+        )
         if cursor.rowcount == 0:
             raise _error(409, "CONFLICT", "菜品状态已被其他请求变更")
         row = tx.execute("SELECT * FROM dishes WHERE id = ?", (dish_pk,)).fetchone()
@@ -451,13 +443,11 @@ def transition_order(order_id: int, payload: TransitionPayload, request: Request
 
     reason: str | None = None
     if action == "reject":
-        reason = (payload.reason or "").strip()
-        if not reason:
+        reason = payload.reason
+        if not reason or not reason.strip():
             raise _error(400, "VALIDATION_ERROR", "拒单必须填写原因")
 
-    expected_status = ACTION_TARGET_STATUS[action]
-    next_status = ACTION_NEXT_STATUS[action]
-    now = _db.now_iso()
+    from app.order_service import OrderError, apply_transition
 
     conn = _conn()
     with _db.transaction(conn) as tx:
@@ -468,40 +458,16 @@ def transition_order(order_id: int, payload: TransitionPayload, request: Request
             tx.rollback()
             _write_audit(actor, "merchant.order.transition", "order", str(order_pk), "denied")
             raise _error(403, "FORBIDDEN", "无权操作其他商家的订单")
-        current_status = str(order["status"])
-        if current_status != expected_status:
-            raise _error(
-                400,
-                "STATE_INVALID",
-                f"当前状态 {current_status} 不允许执行 {action}",
-            )
-
-        if action == "reject":
-            cursor = tx.execute(
-                """UPDATE orders SET status = ?, cancel_reason = ?, updated_at = ?
-                   WHERE id = ? AND status = ?""",
-                (next_status, reason, now, order_pk, expected_status),
-            )
-        else:
-            cursor = tx.execute(
-                """UPDATE orders SET status = ?, updated_at = ?
-                   WHERE id = ? AND status = ?""",
-                (next_status, now, order_pk, expected_status),
-            )
-        if cursor.rowcount == 0:
-            raise _error(409, "CONFLICT", "订单状态已被其他请求变更")
-
-        if action == "reject":
-            tx.execute(
-                """UPDATE payments SET status = ?, updated_at = ?
-                   WHERE order_id = ? AND status = ?""",
-                (PAYMENT_REFUNDED, now, order_pk, PAYMENT_SUCCESS),
-            )
-
-        updated = tx.execute("SELECT * FROM orders WHERE id = ?", (order_pk,)).fetchone()
-        from app.order_service import serialize_order
-
-        result = serialize_order(tx, dict(updated))
+        try:
+            result = apply_transition(tx, order_pk, action, reason)
+        except OrderError as exc:
+            if exc.code == "STATE_INVALID":
+                message = f"当前状态 {order['status']} 不允许执行 {action}"
+            elif exc.code == "CONFLICT":
+                message = "订单状态已被其他请求变更"
+            else:
+                message = exc.message
+            raise _error(exc.status_code, exc.code, message) from exc
 
     _write_audit(actor, "merchant.order.transition", "order", str(order_pk), "success")
     return result
