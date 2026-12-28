@@ -4,7 +4,7 @@
 过滤口径严格遵循 CUST-01 / CUST-02：
     * 店铺：review_status='approved' 且 enabled=1
     * 菜品：on_sale=1
-    * 分类：status='enabled'
+    * 分类：enabled=1
 
 数据访问统一走 app.db.get_connection()，全部 SQL 参数化占位符。
 """
@@ -72,8 +72,8 @@ def _fetch_menu(conn: sqlite3.Connection, store_id: int) -> list[dict[str, Any]]
 def _fetch_categories(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     """查询启用中的全局分类，按 sort 升序、id 升序。"""
     rows = conn.execute(
-        "SELECT id, name, sort, status FROM categories "
-        "WHERE status = 'enabled' ORDER BY sort, id",
+        "SELECT id, name, sort, status, enabled FROM categories "
+        "WHERE enabled = 1 ORDER BY sort, id",
         (),
     ).fetchall()
     return [dict(row) for row in rows]
@@ -137,7 +137,7 @@ def get_store_menu(store_id: int) -> dict[str, Any]:
 
 @router.get("/categories")
 def list_categories() -> dict[str, Any]:
-    """公开分类列表：仅返回 status='enabled' 的全局分类。"""
+    """公开分类列表：仅返回 enabled=1 的全局分类（兼容返回 status 与 enabled）。"""
     db = _db_module()
     conn = db.get_connection()
     try:

@@ -11,6 +11,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
+from app.audit import write_audit_log
 from app.auth import get_current_actor
 from app.db import get_connection, now_iso, transaction
 
@@ -62,6 +63,66 @@ def _existing_store_id(conn: sqlite3.Connection, user_id: int) -> int | None:
         (user_id,),
     ).fetchone()
     return int(row["store_id"]) if row is not None else None
+
+
+@router.get("/cart")
+def get_cart(actor: dict[str, Any] = Depends(get_current_actor)) -> dict[str, Any]:
+    """读取当前用户的购物车，菜品价格以分为单位。"""
+    conn = get_connection()
+    try:
+        rows = conn.execute(
+            "SELECT c.id, c.store_id, c.dish_id, d.name AS dish_name, "
+            "c.spec, c.quantity, d.price FROM cart_items c "
+            "JOIN dishes d ON d.id = c.dish_id "
+            "WHERE c.user_id = ? ORDER BY c.id",
+            (int(actor["actor_user_id"]),),
+        ).fetchall()
+        return {"items": [dict(row) for row in rows]}
+    finally:
+        conn.close()
+
+
+@router.delete("/cart/items/{item_id}")
+def delete_cart_item(item_id: int, actor: dict[str, Any] = Depends(get_current_actor)) -> dict[str, Any]:
+    """按 ID 判断归属后删除当前用户的购物车条目；越权返回 403 并写入拒绝审计。"""
+    user_id = int(actor["actor_user_id"])
+    actor_role = str(actor.get("actor_role") or actor.get("role") or "unknown")
+    denied = False
+    not_found = False
+    conn = get_connection()
+    try:
+        with transaction(conn):
+            row = conn.execute(
+                "SELECT id, user_id FROM cart_items WHERE id = ?",
+                (item_id,),
+            ).fetchone()
+            if row is None:
+                not_found = True
+            elif int(row["user_id"]) != user_id:
+                write_audit_log(
+                    user_id,
+                    actor_role,
+                    "cart.delete",
+                    "cart_item",
+                    str(item_id),
+                    "denied",
+                    conn=conn,
+                )
+                denied = True
+            else:
+                cursor = conn.execute(
+                    "DELETE FROM cart_items WHERE id = ? AND user_id = ?",
+                    (item_id, user_id),
+                )
+                if cursor.rowcount == 0:
+                    not_found = True
+        if not_found:
+            raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "detail": "购物车条目不存在"})
+        if denied:
+            raise HTTPException(status_code=403, detail={"code": "FORBIDDEN", "detail": "无权删除他人购物车条目"})
+        return {"id": item_id, "deleted": True}
+    finally:
+        conn.close()
 
 
 @router.post("/cart/items", status_code=200)
