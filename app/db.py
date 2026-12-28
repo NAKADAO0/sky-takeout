@@ -117,7 +117,7 @@ _SEED_MERCHANTS: tuple[dict[str, object], ...] = (
     {
         "username": "merchant1",
         "password": "merchant123",
-        "store_name": "川味人家",
+        "store_name": "川味人家川菜馆",
         "description": "地道川菜，麻辣鲜香",
         "review_status": "approved",
         "business_status": "open",
@@ -253,6 +253,27 @@ def init_schema(conn: sqlite3.Connection) -> None:
                 "CREATE UNIQUE INDEX idx_cart_items_quad ON cart_items(user_id, store_id, dish_id, spec)"
             )
             conn.execute("CREATE INDEX idx_cart_items_user ON cart_items(user_id)")
+        else:
+            indexes = {
+                row["name"] for row in conn.execute("PRAGMA index_list(cart_items)")
+            }
+            unique_quad = any(
+                row["unique"] == 1
+                and [col["name"] for col in conn.execute(f"PRAGMA index_info({row['name']})")] == [
+                    "user_id",
+                    "store_id",
+                    "dish_id",
+                    "spec",
+                ]
+                for row in conn.execute("PRAGMA index_list(cart_items)")
+            )
+            if not unique_quad:
+                conn.execute(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS idx_cart_items_quad "
+                    "ON cart_items(user_id, store_id, dish_id, spec)"
+                )
+            if "idx_cart_items_user" not in indexes:
+                conn.execute("CREATE INDEX idx_cart_items_user ON cart_items(user_id)")
 
         category_columns = {row[1] for row in conn.execute("PRAGMA table_info(categories)")}
         if "enabled" not in category_columns:
