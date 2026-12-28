@@ -71,11 +71,8 @@ def _b64url_decode(text: str) -> bytes:
 
 
 def hash_password(password: str) -> tuple[str, str]:
-    """返回 (password_hash, salt)，每次调用使用全新随机盐。"""
-    salt = secrets.token_bytes(SALT_BYTES)
-    salt_hex = salt.hex()
-    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, PBKDF2_ITERATIONS)
-    return digest.hex(), salt_hex
+    """复用数据层的密码哈希实现。"""
+    return _db_module().hash_password(password)
 
 
 def verify_password(password: str, stored_digest: str, stored_salt: str) -> bool:
@@ -231,11 +228,11 @@ def resolve_actor(request: Request) -> dict[str, Any] | None:
 
 
 def _unauthorized(detail: str = "UNAUTHORIZED") -> HTTPException:
-    return HTTPException(status_code=401, detail=detail)
+    return HTTPException(status_code=401, detail={"code": "UNAUTHORIZED", "detail": detail})
 
 
 def _forbidden(detail: str = "无权限") -> HTTPException:
-    return HTTPException(status_code=403, detail=detail)
+    return HTTPException(status_code=403, detail={"code": "FORBIDDEN", "detail": detail})
 
 
 def _check_actor_enabled(actor: dict[str, Any], request: Request | None = None) -> None:

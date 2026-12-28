@@ -49,44 +49,7 @@ parse_token = _auth_core.parse_token
 
 
 def resolve_identity(request: Request) -> dict[str, Any] | None:
-    auth_header = request.headers.get("authorization")
-    if not auth_header:
-        return None
-    scheme, _, token = auth_header.partition(" ")
-    if scheme.lower() != "bearer" or not token:
-        return None
-    data = parse_token(token)
-    if data is None:
-        return None
-    payload = _auth_core.parse_token(token)
-    conn = _conn()
-    try:
-        user = conn.execute(
-            "SELECT id, username, role, enabled FROM users WHERE id = ?",
-            (payload["actor_user_id"],),
-        ).fetchone()
-    finally:
-        conn.close()
-    if user is None or user["enabled"] != 1:
-        return None
-    identity: dict[str, Any] = {
-        "user_id": user["id"],
-        "username": user["username"],
-        "role": user["role"],
-        "enabled": user["enabled"],
-        "merchant_id": None,
-    }
-    if user["role"] == "merchant":
-        conn = _conn()
-        try:
-            merchant = conn.execute(
-                "SELECT id, enabled FROM merchants WHERE user_id = ?", (user["id"],)
-            ).fetchone()
-        finally:
-            conn.close()
-        if merchant is not None:
-            identity["merchant_id"] = merchant["id"]
-    return identity
+    return _auth_core.resolve_actor(request)
 
 
 get_identity = _auth_core.get_current_actor
