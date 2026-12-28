@@ -1623,3 +1623,38 @@ def test_admin_category_status_and_cart_edges(tmp_path, monkeypatch):
         with pytest.raises(HTTPException) as exc:
             admin_router._category_status(bad_status, bad_enabled)
         assert exc.value.status_code == 400
+
+
+def test_cart_get_and_delete_edges(qa_client):
+    tok1 = qa_client.post(
+        "/api/v1/auth/login", json={"username": "customer1", "password": "customer123"}
+    ).json()["access_token"]
+    tok2 = qa_client.post(
+        "/api/v1/auth/login", json={"username": "customer2", "password": "customer123"}
+    ).json()["access_token"]
+    h1 = {"Authorization": f"Bearer {tok1}"}
+    h2 = {"Authorization": f"Bearer {tok2}"}
+
+    listed = qa_client.get("/api/v1/cart", headers=h1)
+    assert listed.status_code == 200
+
+    stores = qa_client.get("/api/v1/stores").json()
+    store_list = stores["items"] if isinstance(stores, dict) else stores
+    store_id = store_list[0]["id"]
+    menu = qa_client.get(f"/api/v1/stores/{store_id}/menu").json()
+    dish_id = menu["items"][0]["id"] if "items" in menu else menu["categories"][0]["dishes"][0]["id"]
+
+    added = qa_client.post(
+        "/api/v1/cart/items",
+        headers=h1,
+        json={"store_id": store_id, "dish_id": dish_id, "spec": "标准", "quantity": 1},
+    )
+    assert added.status_code == 200
+    items = qa_client.get("/api/v1/cart", headers=h1).json()["items"]
+    assert items
+    item_id = items[0]["id"]
+
+    assert qa_client.delete("/api/v1/cart/items/999999", headers=h1).status_code == 404
+    assert qa_client.delete(f"/api/v1/cart/items/{item_id}", headers=h2).status_code == 403
+    assert qa_client.delete(f"/api/v1/cart/items/{item_id}", headers=h1).status_code == 200
+    assert qa_client.delete(f"/api/v1/cart/items/{item_id}", headers=h1).status_code == 404
