@@ -1499,7 +1499,7 @@
   };
 
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = api;
+    module.exports = {formatMoney: formatMoney};
   }
   global.SkyTakeout = api;
 })(typeof window !== 'undefined' ? window : globalThis);
