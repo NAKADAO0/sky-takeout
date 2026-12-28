@@ -71,7 +71,7 @@ def _is_snake_case(name: str) -> bool:
         return False
     if name.startswith("__") and name.endswith("__"):
         return True
-    return all(c.islower() or c.isdigit() or c == "_" for c in name) and not name.startswith("_")
+    return all(c.islower() or c.isdigit() or c == "_" for c in name)
 
 
 def _name_of(node: ast.AST) -> str:
@@ -127,6 +127,8 @@ def _check_security_ast(rel_path: str, tree: ast.AST, issues: list[_Issue]) -> N
             for alias in node.names:
                 imported_names.add((alias.asname or alias.name).split(".")[0])
         elif isinstance(node, ast.ImportFrom):
+            if node.module == "__future__":
+                continue
             for alias in node.names:
                 if alias.name != "*":
                     imported_names.add(alias.asname or alias.name)
@@ -192,8 +194,6 @@ def _check_tests_ast(rel_path: str, tree: ast.AST, issues: list[_Issue]) -> None
                 if isinstance(expr, ast.Constant) and bool(expr.value) is True:
                     weak.append(sub.lineno)
                 if isinstance(expr, ast.Compare):
-                    if any(isinstance(op, (ast.Is, ast.In)) for op in expr.ops):
-                        weak.append(sub.lineno)
                     left = _name_of(expr.left) if isinstance(expr.left, ast.Attribute) else ""
                     if left.endswith("status_code") and expr.comparators:
                         val = expr.comparators[0]

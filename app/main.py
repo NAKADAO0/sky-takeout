@@ -9,10 +9,9 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -58,7 +57,16 @@ _load_api_routers()
 
 @app.get("/health", include_in_schema=False)
 def health() -> dict:
-    """探活路由，严格返回 {"status": "ok"}。"""
+    """探活路由，严格返回 {"status": "ok"}，并在首次访问时幂等初始化数据库。"""
+    try:
+        from app.db import get_connection, init_db
+    except ImportError:
+        return {"status": "ok"}
+    conn = get_connection()
+    try:
+        init_db(conn)
+    finally:
+        conn.close()
     return {"status": "ok"}
 
 
