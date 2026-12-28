@@ -57,7 +57,7 @@ def _fetch_store_detail(conn: sqlite3.Connection, store_id: int) -> dict[str, An
 
 
 def _fetch_menu(conn: sqlite3.Connection, store_id: int) -> list[dict[str, Any]]:
-    """查询该店在售菜品，按分类组织并排序。"""
+    """查询该店在售菜品，按分类及菜品排序。"""
     rows = conn.execute(
         "SELECT d.id, d.category_id, d.name, d.price, d.description, d.spec, "
         "c.name AS category_name "
@@ -66,19 +66,7 @@ def _fetch_menu(conn: sqlite3.Connection, store_id: int) -> list[dict[str, Any]]
         "ORDER BY c.sort, c.id, d.id",
         (store_id,),
     ).fetchall()
-    groups: dict[int, dict[str, Any]] = {}
-    for row in rows:
-        dish = dict(row)
-        category_id = dish["category_id"]
-        category_name = dish.pop("category_name")
-        if category_id not in groups:
-            groups[category_id] = {
-                "category_id": category_id,
-                "category_name": category_name,
-                "items": [],
-            }
-        groups[category_id]["items"].append(dish)
-    return list(groups.values())
+    return [dict(row) for row in rows]
 
 
 def _fetch_categories(conn: sqlite3.Connection) -> list[dict[str, Any]]:
@@ -92,13 +80,13 @@ def _fetch_categories(conn: sqlite3.Connection) -> list[dict[str, Any]]:
 
 
 @router.get("/stores")
-def list_stores(q: str | None = Query(default=None)) -> list[dict[str, Any]]:
+def list_stores(q: str | None = Query(default=None)) -> dict[str, Any]:
     """公开店铺列表：仅返回已审核且启用的店铺，支持名称搜索。"""
     db = _db_module()
     conn = db.get_connection()
     try:
         conn.row_factory = sqlite3.Row
-        return _fetch_stores(conn, q.strip() if q else None)
+        return {"items": _fetch_stores(conn, q.strip() if q else None)}
     finally:
         conn.close()
 
@@ -131,7 +119,18 @@ def get_store_menu(store_id: int) -> dict[str, Any]:
         store = _fetch_store_detail(conn, store_id)
         if store is None:
             raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "detail": "店铺不存在"})
-        return {"items": _fetch_menu(conn, store_id)}
+        items = _fetch_menu(conn, store_id)
+        groups: dict[int, dict[str, Any]] = {}
+        for item in items:
+            category_id = item["category_id"]
+            if category_id not in groups:
+                groups[category_id] = {
+                    "category_id": category_id,
+                    "category_name": item["category_name"],
+                    "items": [],
+                }
+            groups[category_id]["items"].append(item)
+        return {"items": items, "categories": list(groups.values())}
     finally:
         conn.close()
 

@@ -178,7 +178,7 @@ def now_iso() -> str:
 def pay_expire_at_from(created_at: str) -> str:
     """按 created_at 派生支付过期时间（+15 分钟），保持 ISO-8601。"""
     base = datetime.fromisoformat(created_at)
-    return (base + timedelta(minutes=PAY_EXPIRE_MINUTES)).isoformat(timespec="seconds")
+    return (base + timedelta(minutes=PAY_EXPIRE_MINUTES)).isoformat()
 
 
 def get_connection(db_path: str | os.PathLike[str] | None = None) -> sqlite3.Connection:
@@ -286,24 +286,35 @@ def init_schema(conn: sqlite3.Connection) -> None:
                 conn.execute("CREATE INDEX idx_cart_items_user ON cart_items(user_id)")
 
         category_columns = {row[1] for row in conn.execute("PRAGMA table_info(categories)")}
+        conn.execute("DROP TRIGGER IF EXISTS wp3_categories_enabled_insert")
+        conn.execute("DROP TRIGGER IF EXISTS wp3_categories_enabled_update")
         if "enabled" not in category_columns:
             conn.execute("ALTER TABLE categories ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1")
+            conn.execute(
+                "UPDATE categories SET enabled = CASE WHEN status = 'enabled' THEN 1 ELSE 0 END"
+            )
+        else:
+            conn.execute(
+                "UPDATE categories SET status = 'disabled', enabled = 0 "
+                "WHERE status != 'enabled' OR enabled = 0"
+            )
         conn.execute(
-            "UPDATE categories SET enabled = CASE WHEN status = 'enabled' THEN 1 ELSE 0 END "
-            "WHERE enabled != CASE WHEN status = 'enabled' THEN 1 ELSE 0 END"
-        )
-        conn.execute(
-            "CREATE TRIGGER IF NOT EXISTS wp3_categories_enabled_insert "
+            "CREATE TRIGGER wp3_categories_enabled_insert "
             "AFTER INSERT ON categories "
             "WHEN NEW.enabled != CASE WHEN NEW.status = 'enabled' THEN 1 ELSE 0 END "
-            "BEGIN UPDATE categories SET enabled = CASE WHEN NEW.status = 'enabled' THEN 1 ELSE 0 END "
+            "BEGIN UPDATE categories SET status = 'disabled', enabled = 0 "
             "WHERE id = NEW.id; END"
         )
+        conn.execute("DROP TRIGGER IF EXISTS wp3_categories_enabled_update")
         conn.execute(
-            "CREATE TRIGGER IF NOT EXISTS wp3_categories_enabled_update "
+            "CREATE TRIGGER wp3_categories_enabled_update "
             "AFTER UPDATE OF status, enabled ON categories "
             "WHEN NEW.enabled != CASE WHEN NEW.status = 'enabled' THEN 1 ELSE 0 END "
-            "BEGIN UPDATE categories SET enabled = CASE WHEN NEW.status = 'enabled' THEN 1 ELSE 0 END "
+            "BEGIN UPDATE categories SET "
+            "status = CASE WHEN NEW.status IS OLD.status AND NEW.enabled IS NOT OLD.enabled "
+            "THEN CASE WHEN NEW.enabled = 1 THEN 'enabled' ELSE 'disabled' END ELSE NEW.status END, "
+            "enabled = CASE WHEN NEW.status IS OLD.status AND NEW.enabled IS NOT OLD.enabled "
+            "THEN NEW.enabled ELSE CASE WHEN NEW.status = 'enabled' THEN 1 ELSE 0 END END "
             "WHERE id = NEW.id; END"
         )
 
@@ -448,12 +459,18 @@ def init_db(conn: sqlite3.Connection) -> dict[str, int]:
     """
     with transaction(conn):
         init_schema(conn)
+        conn.execute("CREATE TABLE IF NOT EXISTS wp3_seed_state (name TEXT PRIMARY KEY)")
+        seeded = conn.execute(
+            "SELECT 1 FROM wp3_seed_state WHERE name = ?", ("dishes",)
+        ).fetchone()
         _seed_user(conn, str(_SEED_ADMIN["username"]), str(_SEED_ADMIN["password"]), "admin")
         for customer in _SEED_CUSTOMERS:
             _seed_user(conn, str(customer["username"]), str(customer["password"]), "customer")
         category_ids = _seed_category_ids(conn)
         store_ids = _seed_merchants(conn)
-        _seed_dishes(conn, store_ids, category_ids)
+        if seeded is None:
+            _seed_dishes(conn, store_ids, category_ids)
+            conn.execute("INSERT INTO wp3_seed_state (name) VALUES (?)", ("dishes",))
     return table_counts(conn)
 
 
