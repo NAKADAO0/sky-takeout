@@ -968,7 +968,7 @@ def test_ac_gate_01_1():
 
     files = sorted(
         p for p in ROOT.rglob("*.py")
-        if not any(part in {".worktrees", ".git", "__pycache__", ".pytest_cache"} for part in p.parts)
+        if not any(part in {".worktrees", ".git", "__pycache__", ".pytest_cache"} for part in p.relative_to(ROOT).parts)
     )
     assert files, "未找到需要检查的 Python 文件"
     issues = []
