@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from typing import Any
 
 from app import auth as _auth_core
@@ -106,15 +107,17 @@ def register(payload: RegisterPayload) -> dict[str, Any]:
         digest, salt = _auth_core.hash_password(password)
         now_iso = _db.now_iso()
         try:
-            cursor = conn.execute(
-                "INSERT INTO users (username, password_hash, salt, role, enabled, created_at, updated_at)"
-                " VALUES (?, ?, ?, 'customer', 1, ?, ?)",
-                (username, digest, salt, now_iso, now_iso),
-            )
-        except Exception:
-            conn.rollback()
+            with _db.transaction(conn):
+                cursor = conn.execute(
+                    "INSERT INTO users (username, password_hash, salt, role, enabled, created_at, updated_at)"
+                    " VALUES (?, ?, ?, 'customer', 1, ?, ?)",
+                    (username, digest, salt, now_iso, now_iso),
+                )
+        except sqlite3.IntegrityError:
+            duplicate = conn.execute("SELECT id FROM users WHERE username = ?", (username,)).fetchone()
+            if duplicate is not None:
+                raise HTTPException(status_code=409, detail="CONFLICT")
             raise
-        conn.commit()
         return {"id": cursor.lastrowid, "username": username, "role": "customer"}
     finally:
         conn.close()
@@ -128,7 +131,7 @@ def login(payload: LoginPayload, request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="VALIDATION_ERROR")
     failure_key = _auth_core._failure_key(username, request)
     if _login_failure_count(failure_key) >= LOGIN_FAIL_LIMIT:
-        raise HTTPException(status_code=429, detail="TOO_MANY_REQUESTS")
+        raise HTTPException(status_code=429, detail="登录尝试次数过多，请稍后再试")
     conn = _conn()
     try:
         user = conn.execute(
