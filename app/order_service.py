@@ -354,7 +354,13 @@ def confirm_receipt(conn: Any, order_id: int, user_id: int) -> dict[str, Any]:
     return serialize_order(conn, updated)
 
 
-def cancel_order(conn: Any, order_id: int, user_id: int) -> dict[str, Any]:
+def cancel_order(
+    conn: Any,
+    order_id: int,
+    user_id: int,
+    *,
+    cancel_reason: str = "顾客取消",
+) -> dict[str, Any]:
     """顾客取消订单：pending_pay / pending_accept 允许，已支付同事务退款。"""
     order = _fetch_order(conn, order_id)
     if order is None:
@@ -366,7 +372,7 @@ def cancel_order(conn: Any, order_id: int, user_id: int) -> dict[str, Any]:
         raise state_error()
     cursor = conn.execute(
         "UPDATE orders SET status = ?, cancel_reason = ?, updated_at = ? WHERE id = ? AND status = ?",
-        (STATUS_CANCELLED, "顾客取消", now_iso(), order_id, status),
+        (STATUS_CANCELLED, cancel_reason, now_iso(), order_id, status),
     )
     if cursor.rowcount == 0:
         raise conflict()
