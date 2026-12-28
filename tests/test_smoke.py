@@ -1142,3 +1142,1049 @@ def test_scen_09_admin_review_and_toggle(qa_client: TestClient):
 def test_scen_10_persistence_after_reconnect(qa_client_factory):
     assert test_ac_smoke_scen_10_persistence_after_reconnect(qa_client_factory) is None
 
+
+
+def test_ac_ui_01_1():
+    import json as _json
+    import tempfile
+    import urllib.request
+
+    from playwright.sync_api import sync_playwright
+
+    root = Path(__file__).resolve().parent.parent
+    port = _free_port()
+    base_url = f"http://127.0.0.1:{port}"
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        env = os.environ.copy()
+        env["APP_DB_PATH"] = str(Path(tmpdir) / "ui_qa.db")
+        env["AUTH_TOKEN_SECRET"] = "qa-ui-test-secret"
+        server = subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "uvicorn",
+                "app.main:app",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                str(port),
+            ],
+            cwd=str(root),
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        try:
+            _wait_ready(base_url)
+            with urllib.request.urlopen(base_url + "/api/v1/stores", timeout=10) as resp:
+                body = _json.loads(resp.read().decode("utf-8"))
+            stores = body.get("items", [])
+            assert stores, f"公开店铺列表为空: {body!r}"
+            store_id = stores[0]["id"]
+
+            def _assert_no_horizontal_overflow(page):
+                metrics = page.evaluate(
+                    "() => ({scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth})"
+                )
+                assert metrics["scrollWidth"] <= metrics["innerWidth"], metrics
+
+            def _assert_no_text_truncation(page):
+                clipped = page.evaluate(
+                    """() => Array.from(document.querySelectorAll('h1, .card__title, .card__desc, .price-text, .category-bar__tab'))
+                    .filter(el => el.scrollWidth > el.clientWidth + 1)
+                    .map(el => ({tag: el.tagName, cls: el.className, text: el.textContent, sw: el.scrollWidth, cw: el.clientWidth}))"""
+                )
+                assert clipped == [], clipped
+
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(headless=True)
+                try:
+                    page = browser.new_page(viewport={"width": 1280, "height": 800})
+                    page.goto(base_url + "/#/stores", wait_until="domcontentloaded")
+                    page.wait_for_function("() => document.querySelectorAll('.store-card').length >= 2")
+                    assert page.locator("h1.hero__title").inner_text().strip() == "选择店铺"
+                    assert page.locator(".store-card").count() >= 2
+                    assert page.locator(".skeleton-block:visible").count() == 0
+                    assert page.locator(".loading-text:visible").count() == 0
+                    _assert_no_horizontal_overflow(page)
+                    _assert_no_text_truncation(page)
+
+                    page.goto(base_url + f"/#/stores/{store_id}", wait_until="domcontentloaded")
+                    page.wait_for_function("() => document.querySelectorAll('.dish-card').length >= 3")
+                    assert page.locator(".category-bar__tab").count() >= 2
+                    assert page.locator(".dish-card").count() >= 3
+                    assert page.locator(".dish-card button:has-text('加入购物车')").count() >= 3
+                    assert page.locator(".skeleton-block:visible").count() == 0
+                    assert page.locator(".loading-text:visible").count() == 0
+                    _assert_no_horizontal_overflow(page)
+                    _assert_no_text_truncation(page)
+                finally:
+                    browser.close()
+        finally:
+            server.terminate()
+            try:
+                server.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                server.kill()
+                server.wait(timeout=10)
+
+
+def test_ac_ui_02_1():
+    """UI-02.1：cancelled 订单详情顶部显示取消原因红色横幅且无操作按钮。"""
+    import tempfile
+
+    from playwright.sync_api import sync_playwright
+
+    port = _free_port()
+    base_url = f"http://127.0.0.1:{port}"
+    with tempfile.TemporaryDirectory(prefix="ui02_") as tmpdir:
+        env = dict(os.environ)
+        env["APP_DB_PATH"] = os.path.join(tmpdir, "ui02.db")
+        env["AUTH_TOKEN_SECRET"] = os.environ.get("AUTH_TOKEN_SECRET") or "qa-ui02-token-secret"
+        env["PYTHONPATH"] = str(ROOT) + os.pathsep + env.get("PYTHONPATH", "")
+        proc = subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "uvicorn",
+                "app.main:app",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                str(port),
+                "--log-level",
+                "warning",
+            ],
+            cwd=str(ROOT),
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        try:
+            _wait_ready(base_url)
+
+            def api(method, path, payload=None, token=None):
+                headers = {"Content-Type": "application/json"}
+                if token:
+                    headers["Authorization"] = "Bearer " + token
+                data = None
+                if payload is not None:
+                    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                req = urllib.request.Request(base_url + path, data=data, headers=headers, method=method)
+                try:
+                    with urllib.request.urlopen(req, timeout=10) as resp:
+                        body = resp.read().decode("utf-8")
+                        return resp.status, (json.loads(body) if body else None)
+                except urllib.error.HTTPError as exc:
+                    body = exc.read().decode("utf-8", errors="replace")
+                    raise AssertionError(f"{method} {path} -> {exc.code}: {body}") from exc
+
+            status, login_body = api(
+                "POST",
+                "/api/v1/auth/login",
+                {"username": "customer1", "password": "customer123"},
+            )
+            assert status == 200, login_body
+            token = login_body["access_token"]
+            user = login_body["user"]
+
+            status, stores_body = api("GET", "/api/v1/stores")
+            assert status == 200, stores_body
+            assert stores_body["items"], "公开店铺列表为空"
+            store_id = stores_body["items"][0]["id"]
+
+            status, menu_body = api("GET", f"/api/v1/stores/{store_id}/menu")
+            assert status == 200, menu_body
+            assert menu_body["items"], "店铺菜单为空"
+            dish_id = menu_body["items"][0]["id"]
+
+            status, cart_body = api(
+                "POST",
+                "/api/v1/cart/items",
+                {"store_id": store_id, "dish_id": dish_id, "spec": "standard", "quantity": 1},
+                token,
+            )
+            assert status == 200, cart_body
+
+            idem_key = f"ui02-{int(time.time() * 1000)}-{os.getpid()}"
+            status, order_body = api(
+                "POST",
+                "/api/v1/orders",
+                {
+                    "store_id": store_id,
+                    "address": "UI02 测试地址",
+                    "contact": "13800000002",
+                    "idempotency_key": idem_key,
+                },
+                token,
+            )
+            assert status == 200, order_body
+            order_id = order_body["id"]
+
+            status, cancel_body = api("POST", f"/api/v1/orders/{order_id}/cancel", {}, token)
+            assert status == 200, cancel_body
+            assert cancel_body.get("status") == "cancelled", cancel_body
+
+            status, detail = api("GET", f"/api/v1/orders/{order_id}", token=token)
+            assert status == 200, detail
+            assert detail.get("status") == "cancelled", detail
+            cancel_reason = detail.get("cancel_reason")
+            assert isinstance(cancel_reason, str) and cancel_reason.strip(), f"取消原因缺失: {detail!r}"
+            expected_banner = "已取消：" + cancel_reason
+
+            user_raw = json.dumps(user, ensure_ascii=False)
+            init_script = (
+                "try {"
+                "localStorage.setItem('sky_takeout_token', " + json.dumps(token) + ");"
+                "localStorage.setItem('sky_takeout_user', " + json.dumps(user_raw) + ");"
+                "} catch (err) {}"
+            )
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(headless=True)
+                try:
+                    context = browser.new_context(viewport={"width": 1280, "height": 800})
+                    page = context.new_page()
+                    page.add_init_script(init_script)
+                    page.goto(f"{base_url}/#/orders/{order_id}", wait_until="load")
+                    detail_root = page.locator("#order-detail")
+                    banner = detail_root.locator(".cancel-banner")
+                    banner.wait_for(state="visible", timeout=15000)
+                    assert banner.inner_text().strip() == expected_banner
+                    banner_color = banner.evaluate("el => getComputedStyle(el).color")
+                    assert banner_color.replace(" ", "") == "rgb(220,38,38)", banner_color
+
+                    banner_box = banner.bounding_box()
+                    info_box = detail_root.locator(".card").first.bounding_box()
+                    assert banner_box is not None and info_box is not None
+                    assert banner_box["y"] < info_box["y"], (banner_box, info_box)
+
+                    assert detail_root.locator("button").count() == 0
+                    assert detail_root.locator(".action-bar").count() == 0
+                    for label in ("立即支付", "取消订单", "确认收货"):
+                        assert detail_root.locator("button").filter(has_text=label).count() == 0
+                finally:
+                    browser.close()
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=10)
+
+
+def test_ac_ui_03_1(tmp_path):
+    import json
+    import os
+    import socket
+    import subprocess
+    import sys
+    import time
+    import urllib.error
+    import urllib.request
+    import uuid
+    from pathlib import Path
+
+    from playwright.sync_api import sync_playwright
+
+    root = Path(__file__).resolve().parent.parent
+    db_path = tmp_path / 'ui_03_1.db'
+    port_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    port_sock.bind(('127.0.0.1', 0))
+    port = port_sock.getsockname()[1]
+    port_sock.close()
+
+    base_url = f'http://127.0.0.1:{port}'
+    env = os.environ.copy()
+    env['APP_DB_PATH'] = str(db_path)
+    env['AUTH_TOKEN_SECRET'] = 'qa-ui-03-1-token-secret'
+    existing_pythonpath = env.get('PYTHONPATH', '')
+    env['PYTHONPATH'] = str(root) + (os.pathsep + existing_pythonpath if existing_pythonpath else '')
+
+    def http_json(method, path, payload=None, token=None):
+        body = None if payload is None else json.dumps(payload).encode('utf-8')
+        headers = {'Accept': 'application/json'}
+        if payload is not None:
+            headers['Content-Type'] = 'application/json'
+        if token:
+            headers['Authorization'] = 'Bearer ' + token
+        request = urllib.request.Request(
+            base_url + path,
+            data=body,
+            headers=headers,
+            method=method,
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=10) as response:
+                raw = response.read().decode('utf-8')
+                status = response.status
+        except urllib.error.HTTPError as exc:
+            raw = exc.read().decode('utf-8')
+            status = exc.code
+        return status, json.loads(raw) if raw else None
+
+    log_path = tmp_path / 'ui_03_1_server.log'
+    log_handle = open(log_path, 'w', encoding='utf-8')
+    proc = None
+    try:
+        proc = subprocess.Popen(
+            [
+                sys.executable,
+                '-m',
+                'uvicorn',
+                'app.main:app',
+                '--host',
+                '127.0.0.1',
+                '--port',
+                str(port),
+                '--log-level',
+                'warning',
+            ],
+            cwd=str(root),
+            env=env,
+            stdout=log_handle,
+            stderr=subprocess.STDOUT,
+        )
+        deadline = time.time() + 30
+        while time.time() < deadline:
+            if proc.poll() is not None:
+                log_handle.flush()
+                log_text = log_path.read_text(encoding='utf-8')
+                raise AssertionError(f'服务进程提前退出: {log_text}')
+            try:
+                with socket.create_connection(('127.0.0.1', port), timeout=0.5):
+                    break
+            except OSError:
+                time.sleep(0.2)
+        else:
+            log_handle.flush()
+            log_text = log_path.read_text(encoding='utf-8')
+            raise AssertionError(f'服务未在 30 秒内就绪: {log_text}')
+
+        status, login_body = http_json(
+            'POST',
+            '/api/v1/auth/login',
+            {'username': 'customer1', 'password': 'customer123'},
+        )
+        assert status == 200, login_body
+        token = login_body['access_token']
+        user = login_body['user']
+
+        status, stores_body = http_json('GET', '/api/v1/stores')
+        assert status == 200, stores_body
+        stores = stores_body['items']
+        assert stores, stores_body
+        store_id = stores[0]['id']
+
+        status, menu_body = http_json('GET', f'/api/v1/stores/{store_id}/menu')
+        assert status == 200, menu_body
+        dishes = menu_body['items']
+        assert dishes, menu_body
+        dish = dishes[0]
+
+        status, cart_body = http_json(
+            'POST',
+            '/api/v1/cart/items',
+            {
+                'store_id': store_id,
+                'dish_id': dish['id'],
+                'spec': dish.get('spec', 'standard'),
+                'quantity': 1,
+            },
+            token=token,
+        )
+        assert status == 200, cart_body
+
+        status, order_body = http_json(
+            'POST',
+            '/api/v1/orders',
+            {
+                'store_id': store_id,
+                'address': 'UI-03.1 回环测试地址',
+                'contact': '13800000301',
+                'idempotency_key': 'ui-03-1-' + uuid.uuid4().hex,
+            },
+            token=token,
+        )
+        assert status == 200, order_body
+        order_id = order_body['id']
+
+        status, pay_body = http_json(
+            'POST',
+            f'/api/v1/orders/{order_id}/pay',
+            {'result': 'success'},
+            token=token,
+        )
+        assert status == 200, pay_body
+        assert pay_body['status'] == 'pending_accept', pay_body
+
+        session_script = (
+            "try {"
+            " localStorage.setItem('sky_takeout_token', " + json.dumps(token) + ");"
+            " localStorage.setItem('sky_takeout_user', " + json.dumps(json.dumps(user)) + ");"
+            " } catch (e) {}"
+        )
+        cancel_requests = []
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            try:
+                context = browser.new_context(viewport={'width': 1280, 'height': 800})
+                context.add_init_script(session_script)
+                page = context.new_page()
+
+                def record_cancel_request(request):
+                    if request.method == 'POST' and f'/api/v1/orders/{order_id}/cancel' in request.url:
+                        cancel_requests.append(request)
+
+                page.on('request', record_cancel_request)
+                page.goto(
+                    f'{base_url}/#/orders/{order_id}',
+                    wait_until='domcontentloaded',
+                )
+                detail = page.locator('#order-detail')
+                cancel_button = detail.get_by_role('button', name='取消订单', exact=True)
+                cancel_button.wait_for(state='visible', timeout=15000)
+                assert '待接单' in detail.inner_text()
+
+                cancel_button.click()
+                dialog = page.locator("#modal-root [role='dialog']")
+                dialog.wait_for(state='visible', timeout=5000)
+                assert '已支付将标记退款模拟' in dialog.inner_text()
+                page.wait_for_timeout(300)
+                assert cancel_requests == []
+
+                page.keyboard.press('Escape')
+                dialog.wait_for(state='hidden', timeout=5000)
+                assert page.locator('#modal-root').is_hidden()
+                assert dialog.count() == 0
+                page.wait_for_timeout(300)
+                assert cancel_requests == []
+
+                cancel_button.click()
+                dialog = page.locator("#modal-root [role='dialog']")
+                dialog.wait_for(state='visible', timeout=5000)
+                assert '已支付将标记退款模拟' in dialog.inner_text()
+                with page.expect_response(
+                    lambda response: response.request.method == 'POST'
+                    and f'/api/v1/orders/{order_id}/cancel' in response.url,
+                    timeout=10000,
+                ) as response_info:
+                    dialog.get_by_role('button', name='确认取消', exact=True).click()
+                response = response_info.value
+                assert response.ok, f'取消订单请求失败: {response.status}'
+                assert len(cancel_requests) == 1
+                assert cancel_requests[0].method == 'POST'
+                assert f'/api/v1/orders/{order_id}/cancel' in cancel_requests[0].url
+            finally:
+                browser.close()
+    finally:
+        if proc is not None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
+        log_handle.close()
+
+
+def test_ac_ui_03_2(tmp_path: Path):
+    from playwright.sync_api import expect, sync_playwright
+
+    db_path = tmp_path / "ui_03_2.db"
+    port = _free_port()
+    base_url = f"http://127.0.0.1:{port}"
+    env = os.environ.copy()
+    env["APP_DB_PATH"] = str(db_path)
+    env["AUTH_TOKEN_SECRET"] = "qa-ui-03-2-token-secret"
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "uvicorn",
+            "app.main:app",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+        ],
+        cwd=str(ROOT),
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+    def _api(method, path, payload=None, token=None):
+        data = None if payload is None else json.dumps(payload).encode("utf-8")
+        headers = {"Content-Type": "application/json"}
+        if token:
+            headers["Authorization"] = "Bearer " + token
+        request = urllib.request.Request(
+            base_url + path, data=data, headers=headers, method=method
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=10) as response:
+                raw = response.read().decode("utf-8")
+                return response.status, (json.loads(raw) if raw else None)
+        except urllib.error.HTTPError as exc:
+            raw = exc.read().decode("utf-8")
+            return exc.code, (json.loads(raw) if raw else None)
+
+    def _login(username, password):
+        status, body = _api(
+            "POST",
+            "/api/v1/auth/login",
+            {"username": username, "password": password},
+        )
+        assert status == 200, body
+        assert isinstance(body.get("access_token"), str) and body["access_token"]
+        return body["access_token"]
+
+    try:
+        deadline = time.time() + 30
+        last_error = None
+        while time.time() < deadline:
+            try:
+                status, _body = _api("GET", "/api/v1/categories")
+                if status == 200:
+                    break
+                last_error = AssertionError(f"服务未就绪，状态码 {status}")
+            except (urllib.error.URLError, OSError) as exc:
+                last_error = exc
+            time.sleep(0.3)
+        else:
+            raise AssertionError(f"真实服务未在 30s 内就绪: {last_error!r}")
+
+        merchant_token = _login("merchant1", "merchant123")
+        status, store = _api("GET", "/api/v1/merchant/store", token=merchant_token)
+        assert status == 200, store
+        store_id = store["id"]
+
+        customer_token = _login("customer1", "customer123")
+        status, menu = _api("GET", f"/api/v1/stores/{store_id}/menu")
+        assert status == 200, menu
+        dish_ids = _menu_dish_ids(menu)
+        assert dish_ids, f"店铺 {store_id} 菜单为空"
+        status, cart = _api(
+            "POST",
+            "/api/v1/cart/items",
+            {
+                "store_id": store_id,
+                "dish_id": dish_ids[0],
+                "spec": "standard",
+                "quantity": 1,
+            },
+            token=customer_token,
+        )
+        assert status == 200, cart
+        status, order = _api(
+            "POST",
+            "/api/v1/orders",
+            {
+                "store_id": store_id,
+                "address": "UI-03.2 验收地址",
+                "contact": "13800000302",
+                "idempotency_key": f"ui-03-2-{time.time_ns()}",
+            },
+            token=customer_token,
+        )
+        assert status == 200, order
+        order_id = order["id"]
+        order_no = order["order_no"]
+        status, paid = _api(
+            "POST",
+            f"/api/v1/orders/{order_id}/pay",
+            {"result": "success"},
+            token=customer_token,
+        )
+        assert status == 200, paid
+        assert paid["status"] == "pending_accept", paid
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            try:
+                context = browser.new_context(viewport={"width": 1280, "height": 800})
+                page = context.new_page()
+                page.goto(f"{base_url}/#/stores", wait_until="domcontentloaded")
+                expect(page.locator("#main-content h1.hero__title")).to_have_text("选择店铺")
+
+                page.locator("#auth-area").get_by_role("button", name="登录", exact=True).click()
+                dialog = page.locator("#modal-root .dialog")
+                expect(dialog).to_be_visible()
+                expect(dialog.locator("#dialog-input")).to_be_focused()
+                dialog.locator("#dialog-input").fill("merchant1")
+                dialog.get_by_role("button", name="登录", exact=True).click()
+                expect(dialog.locator("#dialog-title")).to_have_text("输入密码")
+                dialog.locator("#dialog-input").fill("merchant123")
+                dialog.get_by_role("button", name="登录", exact=True).click()
+                expect(page.locator("#auth-area")).to_contain_text("merchant1")
+                expect(dialog).to_have_count(0)
+
+                page.locator("#role-nav").get_by_role("link", name="商家订单看板", exact=True).click()
+                expect(page.locator("#main-content h1.page__title")).to_have_text("商家订单看板")
+                pending_column = page.locator(
+                    '.merchant-board__column[data-status="pending_accept"]'
+                )
+                expect(pending_column).to_be_visible()
+                order_card = pending_column.locator(".card", has_text=order_no)
+                expect(order_card).to_have_count(1)
+                order_card.get_by_role("button", name="拒单", exact=True).click()
+
+                dialog = page.locator("#modal-root .dialog")
+                expect(dialog).to_be_visible()
+                expect(dialog.locator("#dialog-title")).to_have_text("拒单确认")
+                reason_input = dialog.locator("#dialog-input")
+                error_text = dialog.locator("#dialog-input-error")
+                expect(reason_input).to_be_focused()
+                expect(reason_input).to_have_value("")
+
+                transition_requests = []
+
+                def _record_transition(request):
+                    if request.method == "POST" and f"/api/v1/merchant/orders/{order_id}/transition" in request.url:
+                        transition_requests.append(request.url)
+
+                page.on("request", _record_transition)
+                dialog.get_by_role("button", name="提交拒单", exact=True).click()
+
+                expect(error_text).to_be_visible()
+                expect(error_text).to_have_text("拒单原因不能为空")
+                expect(error_text).to_have_css("font-size", "13px")
+                expect(error_text).to_have_css("color", "rgb(220, 38, 38)")
+                expect(reason_input).to_be_focused()
+                expect(dialog).to_be_visible()
+                page.wait_for_timeout(300)
+                assert transition_requests == [], f"空拒单原因仍发起请求: {transition_requests!r}"
+
+                status, orders_body = _api("GET", "/api/v1/merchant/orders", token=merchant_token)
+                assert status == 200, orders_body
+                matched = [item for item in orders_body.get("items", []) if item.get("id") == order_id]
+                assert len(matched) == 1, orders_body
+                assert matched[0]["status"] == "pending_accept", matched[0]
+                assert matched[0].get("cancel_reason") is None, matched[0]
+                context.close()
+            finally:
+                browser.close()
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=10)
+
+
+def test_ac_ui_04_1():
+    # UI-04.1：1024px 下店铺/菜单/商家看板单列、分类横向标签、主按钮 >=36x36 且无遮挡。
+    import tempfile
+    import urllib.request
+    from playwright.sync_api import sync_playwright
+
+    def _assert_single_column(page, container_selector, item_selector):
+        container = page.locator(container_selector)
+        assert container.count() >= 1
+        items = container.locator(item_selector)
+        assert items.count() >= 2
+        boxes = []
+        for index in range(items.count()):
+            item = items.nth(index)
+            assert item.is_visible()
+            box = item.bounding_box()
+            assert box is not None
+            boxes.append(box)
+        first = boxes[0]
+        for box in boxes[1:]:
+            assert abs(box['x'] - first['x']) <= 1.5, f'{container_selector} 非单列: {boxes}'
+            assert abs(box['width'] - first['width']) <= 2.5, f'{container_selector} 列宽不一致: {boxes}'
+        for previous, current in zip(boxes, boxes[1:]):
+            assert current['y'] >= previous['y'] + previous['height'] - 1.5, f'{container_selector} 未纵向堆叠: {boxes}'
+
+    def _assert_horizontal_tabs(page, selector):
+        tabs = page.locator(selector)
+        assert tabs.count() >= 2
+        boxes = []
+        for index in range(tabs.count()):
+            tab = tabs.nth(index)
+            assert tab.is_visible()
+            box = tab.bounding_box()
+            assert box is not None
+            boxes.append(box)
+        for index in range(1, len(boxes)):
+            assert abs(boxes[index]['y'] - boxes[0]['y']) <= 2.0, f'分类标签未横向排列: {boxes}'
+            assert boxes[index]['x'] >= boxes[index - 1]['x'] + boxes[index - 1]['width'] - 1.5, f'分类标签顺序异常: {boxes}'
+
+    def _assert_primary_buttons(page, area_selector):
+        area = page.locator(area_selector)
+        assert area.count() >= 1
+        buttons = area.locator('.btn--primary')
+        assert buttons.count() >= 1, f'{area_selector} 缺少主按钮'
+        viewport = page.viewport_size
+        assert viewport is not None
+        boxes = []
+        for index in range(buttons.count()):
+            button = buttons.nth(index)
+            assert button.is_visible()
+            assert button.is_enabled()
+            box = button.bounding_box()
+            assert box is not None
+            assert box['width'] >= 36.0, f'主按钮宽度不足: {box}'
+            assert box['height'] >= 36.0, f'主按钮高度不足: {box}'
+            assert box['x'] >= -0.5
+            assert box['x'] + box['width'] <= viewport['width'] + 0.5
+            boxes.append(box)
+        for first_index, first_box in enumerate(boxes):
+            for second_box in boxes[first_index + 1:]:
+                overlap_x = min(first_box['x'] + first_box['width'], second_box['x'] + second_box['width']) - max(first_box['x'], second_box['x'])
+                overlap_y = min(first_box['y'] + first_box['height'], second_box['y'] + second_box['height']) - max(first_box['y'], second_box['y'])
+                assert overlap_x <= 0.5 or overlap_y <= 0.5, f'主按钮重叠: {first_box} / {second_box}'
+        for index in range(buttons.count()):
+            button = buttons.nth(index)
+            button.evaluate('el => el.scrollIntoView({block: "center", inline: "center"})')
+            hit = button.evaluate(
+                'el => { const r = el.getBoundingClientRect(); const x = r.left + r.width / 2; '
+                'const y = r.top + r.height / 2; const top = document.elementFromPoint(x, y); '
+                'return !!(top && (top === el || el.contains(top) || top.contains(el))); }'
+            )
+            assert hit, f'主按钮被遮挡: {area_selector} #{index}'
+
+    def _assert_no_horizontal_overflow(page, label):
+        overflow = page.evaluate('() => document.documentElement.scrollWidth - window.innerWidth')
+        assert overflow <= 1, f'{label} 存在横向溢出: {overflow}px'
+
+    with tempfile.TemporaryDirectory(prefix='qa-ui-04-') as tmp_dir:
+        port = _free_port()
+        base_url = f'http://127.0.0.1:{port}'
+        env = os.environ.copy()
+        env['APP_DB_PATH'] = str(Path(tmp_dir) / 'qa_ui_04.db')
+        env['AUTH_TOKEN_SECRET'] = 'qa-ui-04-test-secret'
+
+        def _api_json(method, path, payload=None, token=None):
+            body = None if payload is None else json.dumps(payload).encode('utf-8')
+            headers = {'Content-Type': 'application/json'}
+            if token:
+                headers['Authorization'] = 'Bearer ' + token
+            request = urllib.request.Request(
+                base_url + path, data=body, headers=headers, method=method
+            )
+            with urllib.request.urlopen(request, timeout=10) as response:
+                assert response.status == 200, f'{method} {path} -> {response.status}'
+                return json.loads(response.read().decode('utf-8'))
+
+        process = subprocess.Popen(
+            [
+                sys.executable, '-m', 'uvicorn', 'app.main:app',
+                '--host', '127.0.0.1', '--port', str(port), '--log-level', 'warning',
+            ],
+            cwd=str(ROOT),
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        try:
+            _wait_ready(base_url, timeout=45.0)
+            customer_login = _api_json(
+                'POST', '/api/v1/auth/login',
+                {'username': 'customer1', 'password': 'customer123'},
+            )
+            customer_token = customer_login['access_token']
+            assert customer_token
+            menu = _api_json('GET', '/api/v1/stores/1/menu')
+            dish_ids = _menu_dish_ids(menu)
+            assert dish_ids
+            cart_item = _api_json(
+                'POST', '/api/v1/cart/items',
+                {'store_id': 1, 'dish_id': dish_ids[0], 'spec': 'standard', 'quantity': 1},
+                token=customer_token,
+            )
+            assert cart_item['quantity'] == 1
+            order = _api_json(
+                'POST', '/api/v1/orders',
+                {
+                    'store_id': 1,
+                    'address': 'UI-04 测试地址',
+                    'contact': '13800000001',
+                    'idempotency_key': 'ui-04-1-order',
+                },
+                token=customer_token,
+            )
+            paid = _api_json(
+                'POST', f'/api/v1/orders/{order["id"]}/pay',
+                {'result': 'success'},
+                token=customer_token,
+            )
+            assert paid['status'] == 'pending_accept'
+
+            merchant_login = _api_json(
+                'POST', '/api/v1/auth/login',
+                {'username': 'merchant1', 'password': 'merchant123'},
+            )
+            merchant_token = merchant_login['access_token']
+            merchant_user = merchant_login['user']
+            assert merchant_token
+            assert merchant_user['role'] == 'merchant'
+
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(headless=True)
+                try:
+                    context = browser.new_context(viewport={'width': 1024, 'height': 800})
+                    page = context.new_page()
+                    response = page.goto(base_url + '/#/stores', wait_until='domcontentloaded')
+                    assert response is not None and response.status == 200
+                    page.locator('#store-list .store-card').first.wait_for(state='visible', timeout=15000)
+                    assert page.locator('#store-list .store-card').count() >= 2
+                    _assert_single_column(page, '#store-list', '.store-card')
+                    _assert_primary_buttons(page, '#store-list')
+                    _assert_no_horizontal_overflow(page, '店铺列表')
+
+                    menu_button = page.locator('#store-list .store-card').first.locator('.btn--primary').first
+                    assert menu_button.is_visible()
+                    with page.expect_response(
+                        lambda resp: '/api/v1/stores/' in resp.url
+                        and resp.url.endswith('/menu')
+                        and resp.request.method == 'GET'
+                    ) as menu_response:
+                        menu_button.click()
+                    assert menu_response.value.status == 200
+                    page.locator('#menu-list .dish-card').first.wait_for(state='visible', timeout=15000)
+                    assert page.locator('#menu-list .dish-card').count() >= 2
+                    _assert_single_column(page, '#menu-list', '.dish-card')
+                    _assert_horizontal_tabs(page, '#category-bar .category-bar__tab')
+                    _assert_primary_buttons(page, '#menu-list')
+                    _assert_no_horizontal_overflow(page, '菜单页')
+
+                    page.evaluate(
+                        '([token, user]) => { localStorage.setItem("sky_takeout_token", token); '
+                        'localStorage.setItem("sky_takeout_user", JSON.stringify(user)); }',
+                        [merchant_token, merchant_user],
+                    )
+                    merchant_response = page.goto(
+                        base_url + '/merchant/orders?ui04=1#/merchant/orders',
+                        wait_until='domcontentloaded',
+                    )
+                    assert merchant_response is not None and merchant_response.status == 200
+                    page.locator('#merchant-order-list .merchant-board').wait_for(state='visible', timeout=15000)
+                    assert page.locator('#merchant-order-list .merchant-board__column').count() >= 2
+                    _assert_single_column(
+                        page, '#merchant-order-list .merchant-board', '.merchant-board__column'
+                    )
+                    _assert_primary_buttons(page, '#merchant-order-list')
+                    _assert_no_horizontal_overflow(page, '商家订单看板')
+                    accept_button = page.locator(
+                        '#merchant-order-list .merchant-board__column[data-status="pending_accept"] '
+                        '.btn--primary'
+                    )
+                    assert accept_button.count() >= 1
+                    assert accept_button.first.is_visible()
+                finally:
+                    browser.close()
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=10)
+
+
+def test_ac_ui_05_1():
+    import tempfile
+    import urllib.error
+    import urllib.request
+    from playwright.sync_api import sync_playwright
+
+    with tempfile.TemporaryDirectory(prefix="qa_ui05_") as tmpdir:
+        db_path = Path(tmpdir) / "qa_ui05.db"
+        port = _free_port()
+        base_url = f"http://127.0.0.1:{port}"
+        env = os.environ.copy()
+        env["APP_DB_PATH"] = str(db_path)
+        env.setdefault("AUTH_TOKEN_SECRET", "qa-ui05-token-secret")
+        server_process = subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "uvicorn",
+                "app.main:app",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                str(port),
+                "--log-level",
+                "warning",
+            ],
+            cwd=str(ROOT),
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+
+        def post_json(path: str, payload: dict, token: str | None = None) -> tuple[int, dict]:
+            body = json.dumps(payload).encode("utf-8")
+            headers = {"Content-Type": "application/json"}
+            if token:
+                headers["Authorization"] = "Bearer " + token
+            request = urllib.request.Request(
+                base_url + path,
+                data=body,
+                headers=headers,
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(request, timeout=10) as response:
+                    raw = response.read().decode("utf-8")
+                    return response.status, json.loads(raw) if raw else {}
+            except urllib.error.HTTPError as exc:
+                raw = exc.read().decode("utf-8", errors="replace")
+                try:
+                    parsed = json.loads(raw) if raw else {}
+                except json.JSONDecodeError:
+                    parsed = {"detail": raw}
+                return exc.code, parsed
+
+        def get_json(path: str) -> tuple[int, dict]:
+            status, raw_body, _headers = _http_get(base_url + path, timeout=10.0)
+            text = raw_body.decode("utf-8")
+            return status, json.loads(text) if text else {}
+
+        def wait_server_ready() -> None:
+            deadline = time.time() + 30.0
+            last_error: Exception | None = None
+            while time.time() < deadline:
+                try:
+                    status, _body, _headers = _http_get(base_url + "/api/v1/stores", timeout=10.0)
+                    if status == 200:
+                        return
+                except (urllib.error.URLError, OSError) as exc:
+                    last_error = exc
+                time.sleep(0.2)
+            raise AssertionError(f"UI 测试服务未在 30 秒内就绪: {last_error!r}")
+
+        def orders_count() -> int:
+            conn = sqlite3.connect(str(db_path))
+            try:
+                row = conn.execute("SELECT COUNT(*) FROM orders").fetchone()
+                return int(row[0])
+            finally:
+                conn.close()
+
+        try:
+            wait_server_ready()
+
+            login_status, login_body = post_json(
+                "/api/v1/auth/login",
+                {"username": "customer1", "password": "customer123"},
+            )
+            assert login_status == 200, login_body
+            token = login_body["access_token"]
+            user = login_body["user"]
+            assert isinstance(token, str) and token
+            assert isinstance(user, dict) and user.get("role") == "customer"
+
+            stores_status, stores_body = get_json("/api/v1/stores")
+            assert stores_status == 200, stores_body
+            stores = stores_body["items"]
+            assert stores, "种子店铺列表为空"
+            store_id = stores[0]["id"]
+
+            menu_status, menu_body = get_json(f"/api/v1/stores/{store_id}/menu")
+            assert menu_status == 200, menu_body
+            dish_ids = _menu_dish_ids(menu_body)
+            assert dish_ids, f"店铺 {store_id} 菜单为空"
+
+            cart_status, cart_body = post_json(
+                "/api/v1/cart/items",
+                {
+                    "store_id": store_id,
+                    "dish_id": dish_ids[0],
+                    "spec": "standard",
+                    "quantity": 1,
+                },
+                token,
+            )
+            assert cart_status == 200, cart_body
+
+            before_orders = orders_count()
+            assert before_orders == 0, f"初始 orders 应为 0，实际 {before_orders}"
+
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(headless=True)
+                try:
+                    context = browser.new_context(viewport={"width": 1280, "height": 800})
+                    token_literal = json.dumps(token)
+                    user_literal = json.dumps(user)
+                    context.add_init_script(
+                        "window.localStorage.setItem('sky_takeout_token', " + token_literal + ");"
+                        + "window.localStorage.setItem('sky_takeout_user', JSON.stringify(" + user_literal + "));"
+                    )
+                    page = context.new_page()
+                    page.goto(base_url + "/#/cart", wait_until="domcontentloaded")
+                    checkout_button = page.locator("#cart-list .summary-card button", has_text="去下单")
+                    checkout_button.wait_for(state="visible", timeout=10000)
+                    checkout_button.click()
+
+                    dialog = page.locator("#modal-root .dialog")
+                    dialog.wait_for(state="visible", timeout=5000)
+                    assert dialog.locator("#dialog-title").inner_text() == "确认下单"
+
+                    address_input = dialog.locator("#dialog-input")
+                    contact_input = dialog.locator("#dialog-second-input")
+                    contact_input.wait_for(state="visible", timeout=5000)
+                    contact_input.fill("13800001111")
+                    assert address_input.input_value() == ""
+                    assert contact_input.input_value() == "13800001111"
+
+                    confirm_button = dialog.locator(".dialog__actions .btn--primary", has_text="提交订单")
+                    confirm_button.click()
+
+                    address_error = dialog.locator("#dialog-input-error")
+                    address_error.wait_for(state="visible", timeout=5000)
+                    assert address_error.inner_text() == "配送地址不能为空"
+                    error_style = address_error.evaluate(
+                        "el => ({color: getComputedStyle(el).color, fontSize: getComputedStyle(el).fontSize})"
+                    )
+                    assert error_style["color"] == "rgb(220, 38, 38)"
+                    assert error_style["fontSize"] == "13px"
+
+                    input_box = address_input.bounding_box()
+                    error_box = address_error.bounding_box()
+                    assert input_box is not None and error_box is not None
+                    assert error_box["y"] >= input_box["y"] + input_box["height"] - 1
+
+                    page.wait_for_function(
+                        "document.activeElement && document.activeElement.id === 'dialog-input'",
+                        timeout=5000,
+                    )
+                    assert page.evaluate("document.activeElement && document.activeElement.id") == "dialog-input"
+                    assert contact_input.input_value() == "13800001111"
+                    assert address_input.input_value() == ""
+                    assert dialog.is_visible()
+                finally:
+                    browser.close()
+
+            after_ui_orders = orders_count()
+            assert after_ui_orders == before_orders, "空地址提交后 orders 计数必须不变"
+
+            api_status, api_body = post_json(
+                "/api/v1/orders",
+                {
+                    "store_id": store_id,
+                    "address": "",
+                    "contact": "13800001111",
+                    "idempotency_key": "ui-05-1-empty-address",
+                },
+                token,
+            )
+            assert api_status == 400, api_body
+            assert api_body.get("code") == "VALIDATION_ERROR"
+            assert orders_count() == before_orders, "空地址后端 400 后 orders 计数必须不变"
+        finally:
+            server_process.terminate()
+            try:
+                server_process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                server_process.kill()
+                server_process.wait(timeout=5)
