@@ -9,8 +9,7 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
-from fastapi import APIRouter, Depends, Request
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from app.auth import get_current_actor
 from app.db import get_connection, now_iso, transaction
@@ -22,12 +21,12 @@ MAX_QUANTITY = 99
 DEFAULT_SPEC = "standard"
 
 
-def _validation_error(detail: str) -> JSONResponse:
-    return JSONResponse(status_code=400, content={"code": "VALIDATION_ERROR", "detail": detail})
+def _validation_error(detail: str) -> None:
+    raise HTTPException(status_code=400, detail={"code": "VALIDATION_ERROR", "detail": detail})
 
 
-def _conflict_error(detail: str) -> JSONResponse:
-    return JSONResponse(status_code=409, content={"code": "CONFLICT", "detail": detail})
+def _conflict_error(detail: str) -> None:
+    raise HTTPException(status_code=409, detail={"code": "CONFLICT", "detail": detail})
 
 
 def _load_dish(conn: sqlite3.Connection, dish_id: int) -> dict[str, Any] | None:
@@ -40,7 +39,7 @@ def _load_dish(conn: sqlite3.Connection, dish_id: int) -> dict[str, Any] | None:
 
 def _load_store(conn: sqlite3.Connection, store_id: int) -> dict[str, Any] | None:
     row = conn.execute(
-        "SELECT id, enabled, business_status FROM merchants WHERE id = ?",
+        "SELECT id, enabled, business_status, review_status FROM merchants WHERE id = ?",
         (store_id,),
     ).fetchone()
     return dict(row) if row is not None else None
@@ -103,6 +102,8 @@ async def add_cart_item(request: Request, actor: dict[str, Any] = Depends(get_cu
             store = _load_store(conn, store_id)
             if store is None:
                 return _validation_error("店铺不存在")
+            if store["review_status"] != "approved":
+                return _validation_error("店铺尚未通过审核")
             if int(store["enabled"]) != 1:
                 return _validation_error("店铺已停用")
             if store["business_status"] != "open":
