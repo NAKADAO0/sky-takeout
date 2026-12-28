@@ -26,7 +26,6 @@ from pydantic import BaseModel, Field
 from app import auth as _auth
 from app import audit as _audit
 from app import db as _db
-from app.routers.auth import get_identity as _get_identity
 
 class MerchantRoute(APIRoute):
     def get_route_handler(self):
