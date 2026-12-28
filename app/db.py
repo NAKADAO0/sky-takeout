@@ -179,7 +179,7 @@ def pay_expire_at_from(created_at: str) -> str:
 
 
 def get_connection(db_path: str | os.PathLike[str] | None = None) -> sqlite3.Connection:
-    """唯一 sqlite3.connect() 出口：APP_DB_PATH 覆盖、WAL、外键与忙等。"""
+    """唯一 sqlite3.connect() 出口，并在初始化不完整时补齐种子。"""
     if db_path is None:
         raw = os.environ.get("APP_DB_PATH")
         target = Path(raw).expanduser() if raw else DEFAULT_DB_PATH
@@ -194,8 +194,26 @@ def get_connection(db_path: str | os.PathLike[str] | None = None) -> sqlite3.Con
         conn.execute("PRAGMA busy_timeout = 5000")
         conn.execute("PRAGMA journal_mode = WAL")
         rows = conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
-        if not set(TABLE_NAMES).issubset({row["name"] for row in rows}):
+        missing_tables = not set(TABLE_NAMES).issubset({row["name"] for row in rows})
+        if missing_tables:
             init_db(conn)
+        else:
+            seed_users = [str(_SEED_ADMIN["username"])]
+            seed_users.extend(str(item["username"]) for item in _SEED_CUSTOMERS)
+            seed_users.extend(str(item["username"]) for item in _SEED_MERCHANTS)
+            users = {
+                row["username"] for row in conn.execute("SELECT username FROM users")
+            }
+            merchants = {
+                row["username"]
+                for row in conn.execute(
+                    "SELECT u.username FROM users u JOIN merchants m ON m.user_id = u.id"
+                )
+            }
+            if not set(seed_users).issubset(users) or not {
+                str(item["username"]) for item in _SEED_MERCHANTS
+            }.issubset(merchants):
+                init_db(conn)
         return conn
     except BaseException:
         conn.close()
@@ -213,19 +231,25 @@ def init_schema(conn: sqlite3.Connection) -> None:
 
 @contextmanager
 def transaction(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
-    """原子事务：BEGIN IMMEDIATE → COMMIT；异常自动 ROLLBACK。"""
-    already_in_transaction = conn.in_transaction
-    if not already_in_transaction:
+    """外层使用立即事务，嵌套调用使用保存点隔离回滚。"""
+    nested = conn.in_transaction
+    if nested:
+        conn.execute("SAVEPOINT wp3_transaction")
+    else:
         conn.execute("BEGIN IMMEDIATE")
     try:
         yield conn
+        if nested:
+            conn.execute("RELEASE SAVEPOINT wp3_transaction")
+        else:
+            conn.commit()
     except BaseException:
-        if not already_in_transaction:
+        if nested:
+            conn.execute("ROLLBACK TO SAVEPOINT wp3_transaction")
+            conn.execute("RELEASE SAVEPOINT wp3_transaction")
+        else:
             conn.rollback()
         raise
-    else:
-        if not already_in_transaction:
-            conn.commit()
 
 
 def _seed_category_ids(conn: sqlite3.Connection) -> dict[str, int]:
