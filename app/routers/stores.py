@@ -107,7 +107,7 @@ def get_store(store_id: int) -> dict[str, Any]:
     finally:
         conn.close()
     if store is None:
-        raise HTTPException(status_code=404, detail="店铺不存在")
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "detail": "店铺不存在"})
     return store
 
 
@@ -120,7 +120,7 @@ def get_store_menu(store_id: int) -> dict[str, Any]:
         conn.row_factory = sqlite3.Row
         store = _fetch_store_detail(conn, store_id)
         if store is None:
-            raise HTTPException(status_code=404, detail="店铺不存在")
+            raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "detail": "店铺不存在"})
         return {"items": _fetch_menu(conn, store_id)}
     finally:
         conn.close()
