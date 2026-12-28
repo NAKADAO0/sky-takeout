@@ -176,7 +176,7 @@ class DishCreatePayload(BaseModel):
 
     name: str
     price: int
-    category_id: int
+    category_id: int | None = None
     description: str = ""
     spec: str = "standard"
     on_sale: int = 1
@@ -284,7 +284,10 @@ def create_dish(payload: DishCreatePayload, request: Request) -> dict[str, Any]:
     if not name:
         raise _error(400, "VALIDATION_ERROR", "菜品名称不能为空")
     price = _require_positive_int(payload.price, "price")
-    category_id = _require_positive_int(payload.category_id, "category_id")
+    category_id = (
+        _require_positive_int(payload.category_id, "category_id")
+        if payload.category_id is not None else None
+    )
     spec = payload.spec.strip() or "standard"
     if payload.on_sale not in (0, 1):
         raise _error(400, "VALIDATION_ERROR", "on_sale 仅支持 0 或 1")
@@ -292,9 +295,17 @@ def create_dish(payload: DishCreatePayload, request: Request) -> dict[str, Any]:
     conn = _conn()
     now = _db.now_iso()
     with _db.transaction(conn) as tx:
-        category = tx.execute("SELECT id FROM categories WHERE id = ?", (category_id,)).fetchone()
-        if category is None:
-            raise _error(404, "NOT_FOUND", "分类不存在")
+        if category_id is None:
+            category = tx.execute(
+                "SELECT id FROM categories WHERE status = 'enabled' AND enabled = 1 ORDER BY sort, id LIMIT 1"
+            ).fetchone()
+            if category is None:
+                raise _error(400, "VALIDATION_ERROR", "没有可用分类")
+            category_id = int(category["id"])
+        else:
+            category = tx.execute("SELECT id FROM categories WHERE id = ?", (category_id,)).fetchone()
+            if category is None:
+                raise _error(404, "NOT_FOUND", "分类不存在")
         cursor = tx.execute(
             """INSERT INTO dishes
                (store_id, category_id, name, price, description, spec, on_sale, created_at, updated_at)
