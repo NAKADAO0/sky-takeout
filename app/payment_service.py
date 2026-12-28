@@ -225,15 +225,14 @@ def simulate_pay(
     current = now or now_iso()
     external = conn is not None
     connection = conn if conn is not None else get_connection()
-    try:
+    owns_tx = not connection.in_transaction
+    if owns_tx:
         connection.execute("BEGIN IMMEDIATE")
-    except sqlite3.OperationalError:
-        # 已在事务中（外部上下文），继续使用当前事务
-        pass
     try:
         order = _load_order(connection, order_id)
         if order is None:
-            connection.rollback()
+            if owns_tx:
+                connection.rollback()
             return {"outcome": "not_found", "status": None, "payment": None, "detail": "订单不存在"}
 
         status = str(order["status"])
@@ -243,14 +242,16 @@ def simulate_pay(
         if status == ORDER_CANCELLED:
             reason = order["cancel_reason"]
             if reason == TIMEOUT_CANCEL_REASON:
-                connection.rollback()
+                if owns_tx:
+                    connection.rollback()
                 return {
                     "outcome": "gone",
                     "status": status,
                     "payment": None,
                     "detail": TIMEOUT_CANCEL_REASON,
                 }
-            connection.rollback()
+            if owns_tx:
+                connection.rollback()
             return {
                 "outcome": "state_invalid",
                 "status": status,
@@ -261,7 +262,8 @@ def simulate_pay(
         # 410 GONE：支付超时（含 result='timeout' 显式触发）
         if status == ORDER_PENDING_PAY and (result == RESULT_TIMEOUT or _is_expired(order, current)):
             _cancel_timeout_locked(connection, order_id, current)
-            connection.commit()
+            if owns_tx:
+                connection.commit()
             refreshed = _load_order(connection, order_id)
             return {
                 "outcome": "gone",
@@ -273,7 +275,8 @@ def simulate_pay(
         # 重复成功回调：409 CONFLICT
         success_row = _success_payment_row(connection, order_id)
         if success_row is not None:
-            connection.rollback()
+            if owns_tx:
+                connection.rollback()
             return {
                 "outcome": "conflict",
                 "status": status,
@@ -283,7 +286,8 @@ def simulate_pay(
 
         # 状态机：仅 pending_pay 可发起支付
         if status != ORDER_PENDING_PAY:
-            connection.rollback()
+            if owns_tx:
+                connection.rollback()
             return {
                 "outcome": "state_invalid",
                 "status": status,
@@ -302,7 +306,8 @@ def simulate_pay(
                     RESULT_FAILED, PAYMENT_FAILED, current, current,
                 ),
             )
-            connection.commit()
+            if owns_tx:
+                connection.commit()
             row = connection.execute(
                 "SELECT * FROM payments WHERE idempotency_key = ?",
                 (key,),
@@ -327,7 +332,8 @@ def simulate_pay(
                 ),
             )
         except sqlite3.IntegrityError:
-            connection.rollback()
+            if owns_tx:
+                connection.rollback()
             existing = connection.execute(
                 "SELECT * FROM payments WHERE idempotency_key = ?",
                 (key,),
@@ -346,14 +352,16 @@ def simulate_pay(
             (ORDER_PENDING_ACCEPT, current, order_id, ORDER_PENDING_PAY),
         )
         if cursor.rowcount == 0:
-            connection.rollback()
+            if owns_tx:
+                connection.rollback()
             return {
                 "outcome": "conflict",
                 "status": status,
                 "payment": None,
                 "detail": CONFLICT_CODE,
             }
-        connection.commit()
+        if owns_tx:
+            connection.commit()
         row = connection.execute(
             "SELECT * FROM payments WHERE idempotency_key = ?",
             (key,),
@@ -365,10 +373,11 @@ def simulate_pay(
             "detail": "支付成功",
         }
     except BaseException:
-        try:
-            connection.rollback()
-        except sqlite3.Error:
-            pass
+        if owns_tx:
+            try:
+                connection.rollback()
+            except sqlite3.Error:
+                pass
         raise
     finally:
         if not external:
@@ -428,14 +437,14 @@ def cancel_order(
     current = now or now_iso()
     external = conn is not None
     connection = conn if conn is not None else get_connection()
-    try:
+    owns_tx = not connection.in_transaction
+    if owns_tx:
         connection.execute("BEGIN IMMEDIATE")
-    except sqlite3.OperationalError:
-        pass
     try:
         order = _load_order(connection, order_id)
         if order is None:
-            connection.rollback()
+            if owns_tx:
+                connection.rollback()
             return {
                 "outcome": "not_found",
                 "status": None,
@@ -444,7 +453,8 @@ def cancel_order(
             }
         status = str(order["status"])
         if status not in (ORDER_PENDING_PAY, ORDER_PENDING_ACCEPT):
-            connection.rollback()
+            if owns_tx:
+                connection.rollback()
             return {
                 "outcome": "state_invalid",
                 "status": status,
@@ -454,11 +464,12 @@ def cancel_order(
 
         cursor = connection.execute(
             "UPDATE orders SET status = ?, cancel_reason = ?, updated_at = ? "
-            "WHERE id = ? AND status IN (?, ?)",
-            (ORDER_CANCELLED, "用户取消", current, order_id, ORDER_PENDING_PAY, ORDER_PENDING_ACCEPT),
+            "WHERE id = ? AND status = ?",
+            (ORDER_CANCELLED, "用户取消", current, order_id, status),
         )
         if cursor.rowcount == 0:
-            connection.rollback()
+            if owns_tx:
+                connection.rollback()
             refreshed = _load_order(connection, order_id)
             return {
                 "outcome": "conflict",
@@ -467,7 +478,8 @@ def cancel_order(
                 "detail": CONFLICT_CODE,
             }
         refund_payment_for_order(connection, order_id, current)
-        connection.commit()
+        if owns_tx:
+            connection.commit()
         refreshed = _load_order(connection, order_id)
         pay_row = connection.execute(
             "SELECT status FROM payments WHERE order_id = ? ORDER BY id DESC",
@@ -480,10 +492,11 @@ def cancel_order(
             "detail": "订单已取消",
         }
     except BaseException:
-        try:
-            connection.rollback()
-        except sqlite3.Error:
-            pass
+        if owns_tx:
+            try:
+                connection.rollback()
+            except sqlite3.Error:
+                pass
         raise
     finally:
         if not external:
