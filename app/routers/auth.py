@@ -101,24 +101,22 @@ def register(payload: RegisterPayload) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="VALIDATION_ERROR")
     conn = _conn()
     try:
-        existing = conn.execute("SELECT id FROM users WHERE username = ?", (username,)).fetchone()
-        if existing is not None:
-            raise HTTPException(status_code=409, detail="CONFLICT")
         digest, salt = _auth_core.hash_password(password)
         now_iso = _db.now_iso()
         try:
             with _db.transaction(conn):
+                existing = conn.execute("SELECT id FROM users WHERE username = ?", (username,)).fetchone()
+                if existing is not None:
+                    raise HTTPException(status_code=409, detail="CONFLICT")
                 cursor = conn.execute(
                     "INSERT INTO users (username, password_hash, salt, role, enabled, created_at, updated_at)"
                     " VALUES (?, ?, ?, 'customer', 1, ?, ?)",
                     (username, digest, salt, now_iso, now_iso),
                 )
-        except sqlite3.IntegrityError:
-            duplicate = conn.execute("SELECT id FROM users WHERE username = ?", (username,)).fetchone()
-            if duplicate is not None:
-                raise HTTPException(status_code=409, detail="CONFLICT")
-            raise
-        return {"id": cursor.lastrowid, "username": username, "role": "customer"}
+                user_id = int(cursor.lastrowid)
+        except sqlite3.IntegrityError as exc:
+            raise HTTPException(status_code=409, detail="CONFLICT") from exc
+        return {"id": user_id, "username": username, "role": "customer"}
     finally:
         conn.close()
 
