@@ -86,7 +86,7 @@ async def add_cart_item(request: Request, actor: dict[str, Any] = Depends(get_cu
     if not isinstance(spec, str) or not spec.strip() or len(spec) > 64:
         return _validation_error("规格参数非法")
     spec = spec.strip()
-    user_id = int(actor["user_id"])
+    user_id = int(actor["actor_user_id"])
     conn = get_connection()
     try:
         with transaction(conn):

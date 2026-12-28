@@ -232,7 +232,15 @@ def init_schema(conn: sqlite3.Connection) -> None:
             conn.execute(statement)
 
         cart_columns = {row[1]: row for row in conn.execute("PRAGMA table_info(cart_items)")}
-        if cart_columns["created_at"][4] is None:
+        has_quad_constraint = any(
+            row["unique"] == 1
+            and row["origin"] == "u"
+            and [col["name"] for col in conn.execute(
+                "SELECT name FROM pragma_index_info(?) ORDER BY seqno", (row["name"],)
+            )] == ["user_id", "store_id", "dish_id", "spec"]
+            for row in conn.execute("PRAGMA index_list(cart_items)")
+        )
+        if cart_columns["created_at"][4] is None or not has_quad_constraint:
             conn.execute(
                 "CREATE TABLE wp3_cart_items_migration ("
                 "id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id), "
@@ -259,7 +267,9 @@ def init_schema(conn: sqlite3.Connection) -> None:
             }
             unique_quad = any(
                 row["unique"] == 1
-                and [col["name"] for col in conn.execute(f"PRAGMA index_info({row['name']})")] == [
+                and [col["name"] for col in conn.execute(
+                    "SELECT name FROM pragma_index_info(?) ORDER BY seqno", (row["name"],)
+                )] == [
                     "user_id",
                     "store_id",
                     "dish_id",
