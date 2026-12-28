@@ -76,7 +76,7 @@ def _write_audit(
 
 def _error(status_code: int, code: str, message: str) -> HTTPException:
     """统一中文错误包装（契约字段 code/detail）。"""
-    return HTTPException(status_code=status_code, detail={"code": code, "message": message})
+    return HTTPException(status_code=status_code, detail={"code": code, "detail": message})
 
 
 def _require_positive_int(value: Any, field: str) -> int:
