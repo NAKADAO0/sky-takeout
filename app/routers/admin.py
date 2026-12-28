@@ -232,8 +232,9 @@ def create_category(
             raise HTTPException(status_code=400, detail="VALIDATION_ERROR")
         now = db_mod.now_iso()
         cursor = conn.execute(
-            "INSERT INTO categories (name, sort, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
-            (name, sort_value, status, now, now),
+            "INSERT INTO categories (name, sort, status, enabled, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (name, sort_value, status, int(status == "enabled"), now, now),
         )
         category_id = cursor.lastrowid
     _write_audit(admin, "category.create", "category", str(category_id), "success")
@@ -281,10 +282,18 @@ def patch_category(
             ).fetchone()
             if dup is not None:
                 raise HTTPException(status_code=400, detail="VALIDATION_ERROR")
-        updates.append("updated_at = ?")
-        params.append(db_mod.now_iso())
-        params.append(category_id)
-        conn.execute("UPDATE categories SET " + ", ".join(updates) + " WHERE id = ?", tuple(params))
+        effective_status = status if status is not None else row["status"]
+        conn.execute(
+            "UPDATE categories SET name = ?, sort = ?, status = ?, enabled = ?, updated_at = ? WHERE id = ?",
+            (
+                name if name is not None else row["name"],
+                sort_value if sort_value is not None else row["sort"],
+                effective_status,
+                int(effective_status == "enabled"),
+                db_mod.now_iso(),
+                category_id,
+            ),
+        )
         refreshed = conn.execute("SELECT * FROM categories WHERE id = ?", (category_id,)).fetchone()
     _write_audit(admin, "category.update", "category", str(category_id), "success")
     return _row_to_category(refreshed)

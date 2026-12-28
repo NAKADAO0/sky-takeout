@@ -19,6 +19,8 @@ import sqlite3
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
 
 from app import auth as _auth
@@ -26,7 +28,25 @@ from app import audit as _audit
 from app import db as _db
 from app.routers.auth import get_identity as _get_identity
 
-router = APIRouter(tags=["merchant"])
+class MerchantRoute(APIRoute):
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def handle(request: Request):
+            try:
+                return await handler(request)
+            except HTTPException as exc:
+                detail = exc.detail
+                if isinstance(detail, dict) and "code" in detail and "detail" in detail:
+                    content = {"code": str(detail["code"]), "detail": str(detail["detail"])}
+                else:
+                    content = {"code": str(detail), "detail": str(detail)}
+                return JSONResponse(status_code=exc.status_code, content=content, headers=exc.headers)
+
+        return handle
+
+
+router = APIRouter(tags=["merchant"], route_class=MerchantRoute)
 
 ALLOWED_ACTIONS: tuple[str, ...] = ("accept", "reject", "deliver", "complete")
 ACTION_TARGET_STATUS: dict[str, str] = {
@@ -469,13 +489,12 @@ def transition_order(order_id: int, payload: TransitionPayload, request: Request
             )
 
         updated = tx.execute("SELECT * FROM orders WHERE id = ?", (order_pk,)).fetchone()
+        from app.order_service import serialize_order
+
+        result = serialize_order(tx, dict(updated))
 
     _write_audit(actor, "merchant.order.transition", "order", str(order_pk), "success")
-    return {
-        "id": updated["id"],
-        "status": updated["status"],
-        "cancel_reason": updated["cancel_reason"],
-    }
+    return result
 
 
 # ---------------------------------------------------------------------------
