@@ -14,6 +14,7 @@ import hashlib
 import os
 import secrets
 import sqlite3
+import threading
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -21,6 +22,7 @@ from typing import Iterator
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_DB_PATH = BASE_DIR / "sky.db"
+_INIT_LOCK = threading.RLock()
 
 PBKDF2_ITERATIONS = 240000
 BUSY_TIMEOUT_MS = 5000
@@ -195,29 +197,30 @@ def get_connection(db_path: str | os.PathLike[str] | None = None) -> sqlite3.Con
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
         conn.execute("PRAGMA busy_timeout = 5000")
-        conn.execute("PRAGMA journal_mode = WAL")
-        rows = conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
-        missing_tables = not set(TABLE_NAMES).issubset({row["name"] for row in rows})
-        if missing_tables:
-            init_db(conn)
-        else:
-            init_schema(conn)
-            seed_users = [str(_SEED_ADMIN["username"])]
-            seed_users.extend(str(item["username"]) for item in _SEED_CUSTOMERS)
-            seed_users.extend(str(item["username"]) for item in _SEED_MERCHANTS)
-            users = {
-                row["username"] for row in conn.execute("SELECT username FROM users")
-            }
-            merchants = {
-                row["username"]
-                for row in conn.execute(
-                    "SELECT u.username FROM users u JOIN merchants m ON m.user_id = u.id"
-                )
-            }
-            if not set(seed_users).issubset(users) or not {
-                str(item["username"]) for item in _SEED_MERCHANTS
-            }.issubset(merchants):
+        with _INIT_LOCK:
+            conn.execute("PRAGMA journal_mode = WAL")
+            rows = conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+            missing_tables = not set(TABLE_NAMES).issubset({row["name"] for row in rows})
+            if missing_tables:
                 init_db(conn)
+            else:
+                init_schema(conn)
+                seed_users = [str(_SEED_ADMIN["username"])]
+                seed_users.extend(str(item["username"]) for item in _SEED_CUSTOMERS)
+                seed_users.extend(str(item["username"]) for item in _SEED_MERCHANTS)
+                users = {
+                    row["username"] for row in conn.execute("SELECT username FROM users")
+                }
+                merchants = {
+                    row["username"]
+                    for row in conn.execute(
+                        "SELECT u.username FROM users u JOIN merchants m ON m.user_id = u.id"
+                    )
+                }
+                if not set(seed_users).issubset(users) or not {
+                    str(item["username"]) for item in _SEED_MERCHANTS
+                }.issubset(merchants):
+                    init_db(conn)
         return conn
     except BaseException:
         conn.close()
