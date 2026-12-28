@@ -27,7 +27,7 @@ def _get_identity(request: Request) -> dict[str, Any]:
 def _require_admin(request: Request) -> dict[str, Any]:
     identity = _get_identity(request)
     if identity.get("role") != "admin":
-        _write_audit(identity, "auth.access", "endpoint", request.url.path, "denied")
+        _write_audit(identity, "auth.access", "merchant", request.url.path, "denied")
         raise HTTPException(status_code=403, detail="FORBIDDEN")
     return identity
 
