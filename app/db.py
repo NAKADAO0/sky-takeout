@@ -68,7 +68,8 @@ _DDL_STATEMENTS: tuple[str, ...] = (
     "CREATE TABLE IF NOT EXISTS cart_items ("
     "id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id), "
     "store_id INTEGER NOT NULL REFERENCES merchants(id), dish_id INTEGER NOT NULL REFERENCES dishes(id), "
-    "spec TEXT NOT NULL, quantity INTEGER NOT NULL, created_at TEXT NOT NULL, "
+    "spec TEXT NOT NULL, quantity INTEGER NOT NULL, "
+    "created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')), "
     "UNIQUE(user_id, store_id, dish_id, spec))",
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_cart_items_quad ON cart_items(user_id, store_id, dish_id, spec)",
     "CREATE INDEX IF NOT EXISTS idx_cart_items_user ON cart_items(user_id)",
@@ -229,6 +230,29 @@ def init_schema(conn: sqlite3.Connection) -> None:
     try:
         for statement in _DDL_STATEMENTS:
             conn.execute(statement)
+
+        cart_columns = {row[1]: row for row in conn.execute("PRAGMA table_info(cart_items)")}
+        if cart_columns["created_at"][4] is None:
+            conn.execute(
+                "CREATE TABLE wp3_cart_items_migration ("
+                "id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id), "
+                "store_id INTEGER NOT NULL REFERENCES merchants(id), "
+                "dish_id INTEGER NOT NULL REFERENCES dishes(id), spec TEXT NOT NULL, "
+                "quantity INTEGER NOT NULL, "
+                "created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')), "
+                "UNIQUE(user_id, store_id, dish_id, spec))"
+            )
+            conn.execute(
+                "INSERT INTO wp3_cart_items_migration "
+                "(id, user_id, store_id, dish_id, spec, quantity, created_at) "
+                "SELECT id, user_id, store_id, dish_id, spec, quantity, created_at FROM cart_items"
+            )
+            conn.execute("DROP TABLE cart_items")
+            conn.execute("ALTER TABLE wp3_cart_items_migration RENAME TO cart_items")
+            conn.execute(
+                "CREATE UNIQUE INDEX idx_cart_items_quad ON cart_items(user_id, store_id, dish_id, spec)"
+            )
+            conn.execute("CREATE INDEX idx_cart_items_user ON cart_items(user_id)")
 
         category_columns = {row[1] for row in conn.execute("PRAGMA table_info(categories)")}
         if "enabled" not in category_columns:

@@ -29,13 +29,15 @@ def _db_module() -> Any:
 def _fetch_stores(
     conn: sqlite3.Connection, keyword: str | None
 ) -> list[dict[str, Any]]:
-    """查询已过审且启用的店铺列表，可选按 store_name 关键词过滤。"""
+    """查询已过审且启用的店铺，按名称、描述或关联分类过滤。"""
     if keyword:
         rows = conn.execute(
-            "SELECT id, store_name, description, business_status, review_status, enabled "
-            "FROM merchants WHERE review_status = 'approved' AND enabled = 1 "
-            "AND store_name LIKE ? ORDER BY id",
-            (f"%{keyword}%",),
+            "SELECT m.id, m.store_name, m.description, m.business_status, m.review_status, m.enabled "
+            "FROM merchants m WHERE m.review_status = 'approved' AND m.enabled = 1 "
+            "AND (m.store_name LIKE ? OR m.description LIKE ? OR EXISTS ("
+            "SELECT 1 FROM dishes d JOIN categories c ON c.id = d.category_id "
+            "WHERE d.store_id = m.id AND c.name LIKE ?)) ORDER BY m.id",
+            (f"%{keyword}%", f"%{keyword}%", f"%{keyword}%"),
         ).fetchall()
     else:
         rows = conn.execute(
@@ -79,16 +81,13 @@ def _fetch_categories(conn: sqlite3.Connection) -> list[dict[str, Any]]:
 
 
 @router.get("/stores")
-def list_stores(q: str | None = Query(default=None)) -> dict[str, Any]:
-    """公开店铺列表：仅返回 review_status='approved' 且 enabled=1 的店铺。
-
-    q 为可选关键词，按 store_name 模糊匹配。
-    """
+def list_stores(q: str | None = Query(default=None)) -> list[dict[str, Any]]:
+    """公开店铺列表：仅返回已审核且启用的店铺，支持名称、描述和分类搜索。"""
     db = _db_module()
     conn = db.get_connection()
     try:
         conn.row_factory = sqlite3.Row
-        return {"items": _fetch_stores(conn, q.strip() if q else None)}
+        return _fetch_stores(conn, q.strip() if q else None)
     finally:
         conn.close()
 
