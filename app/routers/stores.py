@@ -87,7 +87,7 @@ def list_stores(q: str | None = Query(default=None)) -> dict[str, Any]:
     conn = db.get_connection()
     try:
         conn.row_factory = sqlite3.Row
-        return _fetch_stores(conn, q.strip() if q else None)
+        return {"items": _fetch_stores(conn, q.strip() if q else None)}
     finally:
         conn.close()
 
@@ -120,7 +120,7 @@ def get_store_menu(store_id: int) -> dict[str, Any]:
         store = _fetch_store_detail(conn, store_id)
         if store is None:
             raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "detail": "店铺不存在"})
-        return _fetch_menu(conn, store_id)
+        return {"items": _fetch_menu(conn, store_id)}
     finally:
         conn.close()
 
@@ -132,6 +132,6 @@ def list_categories() -> dict[str, Any]:
     conn = db.get_connection()
     try:
         conn.row_factory = sqlite3.Row
-        return _fetch_categories(conn)
+        return {"items": _fetch_categories(conn)}
     finally:
         conn.close()
