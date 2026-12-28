@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>苍穹外卖 Web 系统</title>
+  <meta name="description" content="苍穹外卖 Web 系统：顾客点餐、商家工作区与管理员工作区三端单页应用">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">跳到主要内容</a>
+
+  <header class="topbar" id="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#/stores" id="brand-link">苍穹外卖</a>
+      <nav class="main-nav" id="main-nav" aria-label="主导航"></nav>
+      <div class="auth-area" id="auth-area"></div>
+    </div>
+    <nav class="role-nav" id="role-nav" aria-label="角色工作区导航"></nav>
+  </header>
+
+  <main id="main-content" class="page" tabindex="-1">
+    <div class="skeleton-block" aria-hidden="true"></div>
+    <div class="skeleton-block" aria-hidden="true"></div>
+    <div class="skeleton-block" aria-hidden="true"></div>
+  </main>
+
+  <footer class="footer">
+    <p>苍穹外卖 Web 系统 · 同源单页 · 仅用于演示</p>
+  </footer>
+
+  <div id="toast-region" class="toast-region" role="status" aria-live="polite"></div>
+  <div id="modal-root"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
