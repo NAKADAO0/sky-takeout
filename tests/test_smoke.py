@@ -1191,9 +1191,14 @@ def test_ac_ui_01_1():
 
             def _assert_no_text_truncation(page):
                 clipped = page.evaluate(
-                    """() => Array.from(document.querySelectorAll('h1, .card__title, .card__desc, .price-text, .category-bar__tab'))
+                    """() => Array.from(document.querySelectorAll(
+                        'h1, .card__title, .card__desc, .price-text, .category-bar__tab'
+                    ))
                     .filter(el => el.scrollWidth > el.clientWidth + 1)
-                    .map(el => ({tag: el.tagName, cls: el.className, text: el.textContent, sw: el.scrollWidth, cw: el.clientWidth}))"""
+                    .map(el => ({
+                        tag: el.tagName, cls: el.className, text: el.textContent,
+                        sw: el.scrollWidth, cw: el.clientWidth
+                    }))"""
                 )
                 assert clipped == [], clipped
 
@@ -1837,8 +1842,14 @@ def test_ac_ui_04_1():
             boxes.append(box)
         for first_index, first_box in enumerate(boxes):
             for second_box in boxes[first_index + 1:]:
-                overlap_x = min(first_box['x'] + first_box['width'], second_box['x'] + second_box['width']) - max(first_box['x'], second_box['x'])
-                overlap_y = min(first_box['y'] + first_box['height'], second_box['y'] + second_box['height']) - max(first_box['y'], second_box['y'])
+                overlap_x = (
+                    min(first_box['x'] + first_box['width'], second_box['x'] + second_box['width'])
+                    - max(first_box['x'], second_box['x'])
+                )
+                overlap_y = (
+                    min(first_box['y'] + first_box['height'], second_box['y'] + second_box['height'])
+                    - max(first_box['y'], second_box['y'])
+                )
                 assert overlap_x <= 0.5 or overlap_y <= 0.5, f'主按钮重叠: {first_box} / {second_box}'
         for index in range(buttons.count()):
             button = buttons.nth(index)
