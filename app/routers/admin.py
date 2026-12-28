@@ -27,7 +27,19 @@ def _get_identity(request: Request) -> dict[str, Any]:
 def _require_admin(request: Request) -> dict[str, Any]:
     identity = _get_identity(request)
     if identity.get("role") != "admin":
-        _write_audit(identity, "auth.access", "merchant", request.url.path, "denied")
+        target_id = request.url.path
+        marker = "/merchants/"
+        if marker in target_id:
+            tail = target_id.split(marker, 1)[1]
+            digits = ""
+            for ch in tail:
+                if ch.isdigit():
+                    digits += ch
+                else:
+                    break
+            if digits:
+                target_id = digits
+        _write_audit(identity, "auth.access", "merchant", target_id, "denied")
         raise HTTPException(status_code=403, detail="FORBIDDEN")
     return identity
 
