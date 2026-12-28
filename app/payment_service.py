@@ -170,6 +170,36 @@ def refund_payment_for_order(
     return cursor.rowcount > 0
 
 
+def _cancel_refund_locked(
+    conn: sqlite3.Connection,
+    order_id: int,
+    now: str,
+    *,
+    cancel_reason: str = "顾客取消",
+) -> bool:
+    """同事务取消待支付/待接单订单并退款；不可取消时返回 False。"""
+    from app import order_service
+    from app.order_service import OrderError
+
+    _ = now
+    order = _load_order(conn, order_id)
+    if order is None:
+        return False
+    status = str(order["status"])
+    if status not in (ORDER_PENDING_PAY, ORDER_PENDING_ACCEPT):
+        return False
+    try:
+        order_service.cancel_order(
+            conn,
+            order_id,
+            int(order["user_id"]),
+            cancel_reason=cancel_reason,
+        )
+    except OrderError:
+        return False
+    return True
+
+
 def simulate_pay(
     order_id: int,
     result: str,
