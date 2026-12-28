@@ -1,0 +1,132 @@
+"""订单路由（WP4 · M1 顾客工作区）。
+
+职责边界：
+    - 下单、订单列表/详情、受控模拟支付、取消、确认收货。
+    - 严格 401→404→403 判定顺序，403 之前禁止任何超时写库。
+    - 业务逻辑全部委托 app/order_service.py 与 app/payment_service.py。
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, Body, Depends, HTTPException, Path, Request
+
+from app.auth import get_current_actor
+
+router = APIRouter(prefix="/orders", tags=["orders"])
+
+
+# 模块级延迟导入：保证基座可在缺少业务模块时启动。
+def _order_service() -> Any:
+    import app.order_service as order_service
+
+    return order_service
+
+
+def _payment_service() -> Any:
+    import app.payment_service as payment_service
+
+    return payment_service
+
+
+def _audit_service() -> Any:
+    import app.audit as audit
+
+    return audit
+
+
+def _db_module() -> Any:
+    import app.db as db
+
+    return db
+
+
+def _forbidden(actor: dict[str, Any], action: str, target_id: str) -> None:
+    """403 统一处理：写拒绝审计并抛出 HTTPException。"""
+    try:
+        _audit_service().record_audit(
+            actor_user_id=actor.get("id", 0),
+            actor_role=actor.get("role", "unknown"),
+            action=action,
+            target_type="order",
+            target_id=target_id,
+            result="denied",
+        )
+    except Exception:  # noqa: BLE001 - 审计失败不掩盖业务异常
+        pass
+    raise HTTPException(status_code=403, detail="无权限")
+
+
+def _load_order(order_id: int, actor: dict[str, Any], action: str) -> dict[str, Any]:
+    """读取订单：401→404→403 严格顺序，403 前禁止任何写库。"""
+    conn = _db_module().get_connection()
+    try:
+        row = conn.execute(
+            "SELECT id, user_id, store_id, status FROM orders WHERE id = ?",
+            (order_id,),
+        ).fetchone()
+    finally:
+        conn.close()
+    if row is None:
+        raise HTTPException(status_code=404, detail="订单不存在")
+    if row["user_id"] != actor.get("id"):
+        _forbidden(actor, action, str(order_id))
+    return dict(row)
+
+
+@router.post("")
+def create_order(
+    request: Request,
+    actor: dict[str, Any] = Depends(get_current_actor),
+    payload: dict[str, Any] = Body(default={}),
+):
+    """下单：地址/联系方式/购物车/菜品/店铺在服务层校验，失败 400 零落库。"""
+    return _order_service().create_order(actor=actor, payload=payload)
+
+
+@router.get("")
+def list_orders(actor: dict[str, Any] = Depends(get_current_actor)):
+    """订单列表：仅本人订单，触发惰性超时取消并返回四节点进度。"""
+    return _order_service().list_orders(actor=actor)
+
+
+@router.get("/{order_id}")
+def get_order(
+    actor: dict[str, Any] = Depends(get_current_actor),
+    order_id: int = Path(..., ge=1),
+):
+    """订单详情：本人读取触发惰性超时，他人 403 且写审计。"""
+    _load_order(order_id, actor, action="order.read")
+    return _order_service().get_order(actor=actor, order_id=order_id)
+
+
+@router.post("/{order_id}/pay")
+def pay_order(
+    actor: dict[str, Any] = Depends(get_current_actor),
+    order_id: int = Path(..., ge=1),
+    payload: dict[str, Any] = Body(default={}),
+):
+    """受控模拟支付：401→404→403，之后才允许惰性超时写库与支付账本写入。"""
+    _load_order(order_id, actor, action="order.pay")
+    return _payment_service().pay_order(actor=actor, order_id=order_id, payload=payload)
+
+
+@router.post("/{order_id}/cancel")
+def cancel_order(
+    actor: dict[str, Any] = Depends(get_current_actor),
+    order_id: int = Path(..., ge=1),
+):
+    """取消订单：pending_pay 直接取消，pending_accept 同事务退款。"""
+    _load_order(order_id, actor, action="order.cancel")
+    return _order_service().cancel_order(actor=actor, order_id=order_id)
+
+
+@router.post("/{order_id}/confirm-receipt")
+def confirm_receipt(
+    actor: dict[str, Any] = Depends(get_current_actor),
+    order_id: int = Path(..., ge=1),
+):
+    """确认收货：仅 delivering 可流转 completed，乐观锁 rowcount==0 返回 409。"""
+    _load_order(order_id, actor, action="order.confirm_receipt")
+    return _order_service().confirm_receipt(actor=actor, order_id=order_id)
