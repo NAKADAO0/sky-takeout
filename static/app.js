@@ -650,39 +650,84 @@
     var input = el('input', 'field__input search-bar__input');
     input.type = 'search';
     input.id = 'store-search';
-    input.placeholder = '按店铺名称搜索';
+    input.placeholder = '按店铺名称或描述即时筛选';
     input.value = state.storeSearch;
-    input.setAttribute('aria-label', '按店铺名称搜索');
-    input.addEventListener('keydown', function (event) {
-      if (event.key === 'Enter') {
-        state.storeSearch = input.value.trim();
-        render();
-      }
-    });
-    var searchBtn = button('搜索', 'btn--primary', function () {
-      state.storeSearch = input.value.trim();
-      render();
-    });
-    searchWrap.appendChild(input);
-    searchWrap.appendChild(searchBtn);
-    main.appendChild(searchWrap);
+    input.setAttribute('aria-label', '按店铺名称或描述搜索');
+    var activeStoreCategory = 'all';
+    var categoryPills = el('div', 'category-bar');
+    categoryPills.id = 'store-category-pills';
+    categoryPills.setAttribute('aria-label', '店铺分类快捷筛选');
+    var quickCats = [
+      {key: 'all', label: '全部门店'},
+      {key: '川', label: '川湘热辣'},
+      {key: '粤', label: '粤式鲜味'},
+      {key: 'open', label: '营业中'}
+    ];
 
     var listWrap = el('div', 'store-list');
     listWrap.id = 'store-list';
     listWrap.appendChild(el('p', 'loading-text', '正在加载店铺…'));
-    main.appendChild(listWrap);
 
-    var query = state.storeSearch ? '?q=' + encodeURIComponent(state.storeSearch) : '';
-    apiGet('/stores' + query).then(function (data) {
+    var allStores = [];
+    function renderQuickPills() {
+      clear(categoryPills);
+      quickCats.forEach(function (cat) {
+        var active = activeStoreCategory === cat.key;
+        var pill = el('button', 'category-bar__tab' + (active ? ' category-bar__tab--active is-active' : ''), cat.label);
+        pill.type = 'button';
+        pill.setAttribute('aria-pressed', active ? 'true' : 'false');
+        pill.addEventListener('click', function () {
+          activeStoreCategory = cat.key;
+          renderQuickPills();
+          applyStoreFilter();
+        });
+        categoryPills.appendChild(pill);
+      });
+    }
+
+    function applyStoreFilter() {
+      var keyword = input.value.trim();
+      state.storeSearch = keyword;
+      var q = keyword.toLowerCase();
       clear(listWrap);
-      var items = normalizeList(data);
-      if (!items.length) {
-        listWrap.appendChild(emptyState('暂无匹配店铺，换个关键词试试。'));
+      var filtered = allStores.filter(function (store) {
+        var name = String((store && store.store_name) || '');
+        var desc = String((store && store.description) || '');
+        var matchCat = true;
+        if (activeStoreCategory === 'open') {
+          matchCat = store && store.business_status === 'open';
+        } else if (activeStoreCategory !== 'all') {
+          matchCat = (name + desc).indexOf(activeStoreCategory) !== -1;
+        }
+        var matchQ = !q || name.toLowerCase().indexOf(q) !== -1 || desc.toLowerCase().indexOf(q) !== -1;
+        return matchCat && matchQ;
+      });
+      if (!filtered.length) {
+        listWrap.appendChild(emptyState('暂无匹配店铺，换个关键词或分类试试。'));
         return;
       }
-      items.forEach(function (store) {
+      filtered.forEach(function (store) {
         listWrap.appendChild(storeCard(store));
       });
+    }
+
+    renderQuickPills();
+    input.addEventListener('input', applyStoreFilter);
+    input.addEventListener('keydown', function (event) {
+      if (event.key === 'Enter') {
+        applyStoreFilter();
+      }
+    });
+    var searchBtn = button('搜索', 'btn--primary', applyStoreFilter);
+    searchWrap.appendChild(input);
+    searchWrap.appendChild(searchBtn);
+    main.appendChild(searchWrap);
+    main.appendChild(categoryPills);
+    main.appendChild(listWrap);
+
+    apiGet('/stores').then(function (data) {
+      allStores = normalizeList(data);
+      applyStoreFilter();
     }).catch(function (error) {
       clear(listWrap);
       listWrap.appendChild(errorState((error && error.message) || '店铺加载失败', function () {
@@ -701,14 +746,85 @@
     return [];
   }
 
+  function detectFoodTheme(text) {
+    var s = String(text || '');
+    if (/川|辣|宫保|麻婆|毛血旺|水煮|麻辣/.test(s)) {
+      return { kind: 'spicy', pill: '川香招牌' };
+    }
+    if (/粤|清|汤|蒸|粥|白切|虾饺|点心/.test(s)) {
+      return { kind: 'canton', pill: '粤式鲜味' };
+    }
+    if (/饮|茶|汁|水|奶|咖啡|果|豆浆/.test(s)) {
+      return { kind: 'drink', pill: '冰爽饮品' };
+    }
+    return { kind: 'warm', pill: '匠心推荐' };
+  }
+
+  function buildCoverSvg(kind) {
+    var ns = 'http://www.w3.org/2000/svg';
+    var svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 64 64');
+    svg.setAttribute('class', 'cover-svg');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('focusable', 'false');
+
+    function add(tag, attrs) {
+      var node = document.createElementNS(ns, tag);
+      Object.keys(attrs).forEach(function (k) {
+        node.setAttribute(k, String(attrs[k]));
+      });
+      svg.appendChild(node);
+    }
+
+    if (kind === 'spicy') {
+      add('circle', { cx: 32, cy: 36, r: 20, fill: '#fff7ed', opacity: '0.92' });
+      add('path', { d: 'M14 34h36a18 18 0 0 1-36 0Z', fill: '#dc2626' });
+      add('path', { d: 'M16 34c2-7 8-11 16-11s14 4 16 11Z', fill: '#fb923c' });
+      add('path', { d: 'M24 20c0-4 2-6 2-8M32 18c0-4 2-6 2-8M40 20c0-4 2-6 2-8', stroke: '#ffffff', 'stroke-width': '2.5', 'stroke-linecap': 'round', fill: 'none' });
+      add('circle', { cx: 26, cy: 31, r: 2.5, fill: '#fef08a' });
+      add('circle', { cx: 36, cy: 30, r: 2.2, fill: '#dc2626' });
+    } else if (kind === 'canton') {
+      add('circle', { cx: 32, cy: 34, r: 20, fill: '#ecfdf5', opacity: '0.92' });
+      add('path', { d: 'M14 35h36a18 18 0 0 1-36 0Z', fill: '#0f766e' });
+      add('rect', { x: 18, y: 29, width: 28, height: 6, rx: 3, fill: '#fde68a' });
+      add('circle', { cx: 25, cy: 26, r: 5, fill: '#ffffff' });
+      add('circle', { cx: 39, cy: 26, r: 5, fill: '#ffffff' });
+      add('circle', { cx: 32, cy: 23, r: 5, fill: '#fef3c7' });
+    } else if (kind === 'drink') {
+      add('circle', { cx: 32, cy: 34, r: 20, fill: '#fffbeb', opacity: '0.92' });
+      add('path', { d: 'M22 22h20l-3 28H25Z', fill: '#f59e0b' });
+      add('rect', { x: 20, y: 18, width: 24, height: 5, rx: 2.5, fill: '#ffffff' });
+      add('path', { d: 'M34 18l4-8', stroke: '#c2410c', 'stroke-width': '3', 'stroke-linecap': 'round' });
+      add('circle', { cx: 29, cy: 36, r: 2.5, fill: '#fef3c7' });
+      add('circle', { cx: 35, cy: 42, r: 2.8, fill: '#fef3c7' });
+    } else {
+      add('circle', { cx: 32, cy: 34, r: 20, fill: '#fff7ed', opacity: '0.92' });
+      add('rect', { x: 14, y: 22, width: 36, height: 26, rx: 6, fill: '#ea580c' });
+      add('rect', { x: 18, y: 26, width: 13, height: 18, rx: 3, fill: '#ffffff' });
+      add('rect', { x: 33, y: 26, width: 13, height: 8, rx: 3, fill: '#fed7aa' });
+      add('rect', { x: 33, y: 36, width: 13, height: 8, rx: 3, fill: '#fde68a' });
+    }
+    return svg;
+  }
+
+  function coverBanner(text, pillOverride, isDish) {
+    var theme = detectFoodTheme(text);
+    var prefix = isDish ? 'dish-cover' : 'store-cover';
+    var box = el('div', prefix + ' ' + prefix + '--' + theme.kind);
+    box.appendChild(buildCoverSvg(theme.kind));
+    box.appendChild(el('span', 'cover-pill', pillOverride || theme.pill));
+    return box;
+  }
+
   function storeCard(store) {
     var card = el('article', 'card store-card');
+    var open = store.business_status === 'open';
+    card.appendChild(coverBanner((store.store_name || '') + ' ' + (store.description || ''), open ? '热销门店' : '休息中', false));
     card.appendChild(el('h2', 'card__title', store.store_name || '未命名店铺'));
     card.appendChild(el('p', 'card__desc', store.description || '暂无店铺描述'));
-    var open = store.business_status === 'open';
     var badge = el('span', 'badge ' + (open ? 'badge--ok' : 'badge--muted'), open ? '营业中' : '已打烊');
     card.appendChild(badge);
-    var action = button('查看菜单', 'btn--primary', function () {
+    var action = button('进店点餐', 'btn--primary', function () {
       navigate('#/stores/' + store.id);
     });
     card.appendChild(action);
@@ -788,7 +904,11 @@
 
   function dishCard(dish, storeId) {
     var card = el('article', 'card dish-card');
+    var dishTag = dish.category_name || dish.category || '';
+    card.appendChild(coverBanner((dish.name || '') + ' ' + dishTag + ' ' + (dish.description || ''), dishTag || undefined, true));
     card.appendChild(el('h2', 'card__title', dish.name || '未命名菜品'));
+    var specLabel = (!dish.spec || dish.spec === 'standard') ? '标准份' : String(dish.spec);
+    card.appendChild(el('span', 'spec-tag', '规格：' + specLabel));
     card.appendChild(el('p', 'card__desc', dish.description || '暂无描述'));
     var price = el('p', 'price-text', '¥' + formatMoney(dish.price));
     card.appendChild(price);
@@ -841,7 +961,7 @@
     card.appendChild(qtyRow);
     card.appendChild(hint);
 
-    card.appendChild(button('加入购物车', 'btn--primary', function () {
+    card.appendChild(button('+ 加入购物车', 'btn--primary', function () {
       if (!requireLogin()) {
         return;
       }
@@ -942,7 +1062,17 @@
 
   function submitOrder(address, contact, storeId, total) {
     if (!String(address || '').trim()) {
-      showToast('配送地址不能为空', 'error');
+      var addrInput = $('#dialog-input');
+      var addrErr = $('#dialog-input-error');
+      if (addrErr) {
+        addrErr.textContent = '配送地址不能为空';
+        addrErr.hidden = false;
+      }
+      if (addrInput) {
+        addrInput.classList.add('field__input--invalid');
+        addrInput.setAttribute('aria-invalid', 'true');
+        addrInput.focus();
+      }
       return;
     }
     apiPost('/orders', {
@@ -994,10 +1124,58 @@
     });
   }
 
+  function orderStatusBadge(status) {
+    var cls = 'badge--muted';
+    if (status === 'completed') {
+      cls = 'badge--ok';
+    } else if (status === 'cancelled') {
+      cls = 'badge--danger';
+    } else if (status === 'pending_pay' || status === 'pending_accept') {
+      cls = 'badge--warn';
+    } else if (status === 'accepted' || status === 'delivering') {
+      cls = 'badge--ok';
+    }
+    return el('span', 'badge ' + cls, orderStatusLabel(status));
+  }
+
+  function orderProgressTimeline(status) {
+    var steps = [
+      {key: 'pending_accept', label: '1. 待接单'},
+      {key: 'accepted', label: '2. 已接单'},
+      {key: 'delivering', label: '3. 配送中'},
+      {key: 'completed', label: '4. 已完成'}
+    ];
+    var indexMap = {
+      pending_pay: -1,
+      pending_accept: 0,
+      accepted: 1,
+      delivering: 2,
+      completed: 3,
+      cancelled: -2
+    };
+    var current = indexMap.hasOwnProperty(status) ? indexMap[status] : -1;
+    var nav = el('ol', 'progress-steps');
+    nav.setAttribute('aria-label', '订单进度时间轴');
+    steps.forEach(function (step, idx) {
+      var li = el('li', 'progress-step');
+      if (status === 'cancelled') {
+        li.classList.add('is-cancelled');
+      } else if (status === 'completed' || idx < current) {
+        li.classList.add('is-done');
+      } else if (idx === current) {
+        li.classList.add('is-current');
+        li.setAttribute('aria-current', 'step');
+      }
+      li.textContent = step.label;
+      nav.appendChild(li);
+    });
+    return nav;
+  }
+
   function orderRow(order) {
     var card = el('article', 'card');
     card.appendChild(el('h2', 'card__title', order.order_no || ('订单 #' + order.id)));
-    card.appendChild(el('p', 'card__desc', '状态：' + orderStatusLabel(order.status)));
+    card.appendChild(orderStatusBadge(order.status));
     card.appendChild(el('p', 'price-text', '金额 ¥' + formatMoney(order.total_amount)));
     card.appendChild(button('查看详情', 'btn--primary', function () {
       navigate('#/orders/' + order.id);
@@ -1040,8 +1218,10 @@
       container.appendChild(banner);
     }
 
+    container.appendChild(orderProgressTimeline(order.status));
+
     var info = el('section', 'card');
-    info.appendChild(el('p', 'card__desc', '状态：' + orderStatusLabel(order.status)));
+    info.appendChild(orderStatusBadge(order.status));
     info.appendChild(el('p', 'card__desc', '配送地址：' + (order.address || '')));
     info.appendChild(el('p', 'card__desc', '联系方式：' + (order.contact || '')));
     info.appendChild(el('p', 'price-text', '订单金额 ¥' + formatMoney(order.total_amount)));
@@ -1147,14 +1327,31 @@
         known[col.status] = true;
       });
       var others = [];
+      var revenueCents = 0;
       orders.forEach(function (order) {
         var status = order && order.status;
+        if (status === 'completed') {
+          revenueCents += Number(order.total_amount || 0);
+        }
         if (known[status]) {
           grouped[status].push(order);
         } else {
           others.push(order);
         }
       });
+      var kpiGrid = el('div', 'kpi-grid');
+      [
+        {label: '待接单', value: String(grouped.pending_accept.length), cls: 'kpi-card__value--accent'},
+        {label: '制作 / 配送中', value: String(grouped.accepted.length + grouped.delivering.length), cls: ''},
+        {label: '已完成', value: String(grouped.completed.length), cls: ''},
+        {label: '完成总额', value: '¥' + formatMoney(revenueCents), cls: 'kpi-card__value--price'}
+      ].forEach(function (item) {
+        var box = el('div', 'kpi-card');
+        box.appendChild(el('span', 'kpi-card__label', item.label));
+        box.appendChild(el('span', ('kpi-card__value ' + item.cls).trim(), item.value));
+        kpiGrid.appendChild(box);
+      });
+      wrap.appendChild(kpiGrid);
       var renderCols = columns.slice();
       if (others.length) {
         renderCols.push({status: 'other', title: '其他'});
@@ -1188,7 +1385,7 @@
   function merchantOrderCard(order) {
     var card = el('article', 'card');
     card.appendChild(el('h2', 'card__title', order.order_no || ('订单 #' + order.id)));
-    card.appendChild(el('p', 'card__desc', '状态：' + orderStatusLabel(order.status)));
+    card.appendChild(orderStatusBadge(order.status));
     card.appendChild(el('p', 'price-text', '金额 ¥' + formatMoney(order.total_amount)));
 
     var actions = el('div', 'action-bar');
@@ -1316,10 +1513,12 @@
   }
 
   function merchantDishCard(dish) {
-    var card = el('article', 'card');
+    var card = el('article', 'card dish-card');
+    var dishTag = dish.category_name || dish.category || '';
+    card.appendChild(coverBanner((dish.name || '') + ' ' + dishTag, dish.on_sale ? '在售中' : '已下架', true));
     card.appendChild(el('h2', 'card__title', dish.name));
     card.appendChild(el('p', 'price-text', '¥' + formatMoney(dish.price)));
-    card.appendChild(el('p', 'card__desc', dish.on_sale ? '在售中' : '已下架'));
+    card.appendChild(el('span', 'badge ' + (dish.on_sale ? 'badge--ok' : 'badge--muted'), dish.on_sale ? '在售中' : '已下架'));
     var editor = el('div', 'form');
     editor.hidden = true;
     var nameInput = textInput('edit-dish-name-' + dish.id, '菜品名称');
@@ -1396,6 +1595,20 @@
         wrap.appendChild(emptyState('暂无商家记录。'));
         return;
       }
+      var pendingCount = merchants.filter(function (m) { return m.review_status === 'pending'; }).length;
+      var enabledCount = merchants.filter(function (m) { return Boolean(m.enabled); }).length;
+      var kpiGrid = el('div', 'kpi-grid');
+      [
+        {label: '商家总数', value: String(merchants.length), cls: ''},
+        {label: '待审核', value: String(pendingCount), cls: 'kpi-card__value--accent'},
+        {label: '已启用门店', value: String(enabledCount), cls: ''}
+      ].forEach(function (item) {
+        var box = el('div', 'kpi-card');
+        box.appendChild(el('span', 'kpi-card__label', item.label));
+        box.appendChild(el('span', ('kpi-card__value ' + item.cls).trim(), item.value));
+        kpiGrid.appendChild(box);
+      });
+      wrap.appendChild(kpiGrid);
       merchants.forEach(function (merchant) {
         wrap.appendChild(adminMerchantCard(merchant));
       });
@@ -1409,17 +1622,34 @@
 
   function adminMerchantCard(merchant) {
     var card = el('article', 'card');
-    card.appendChild(el('h2', 'card__title', merchant.store_name || ('商家 #' + merchant.id)));
-    card.appendChild(el('p', 'card__desc', '审核状态：' + (merchant.review_status || 'pending')));
-    card.appendChild(el('p', 'card__desc', merchant.enabled ? '已启用' : '已停用'));
+    var storeName = merchant.store_name || ('商家 #' + merchant.id);
+    card.appendChild(el('h2', 'card__title', storeName));
+    var reviewStatus = merchant.review_status || 'pending';
+    var reviewMap = {
+      approved: {text: '审核：已通过', cls: 'badge--ok'},
+      rejected: {text: '审核：已驳回', cls: 'badge--danger'},
+      pending: {text: '审核：待审核', cls: 'badge--warn'}
+    };
+    var reviewInfo = reviewMap[reviewStatus] || {text: '审核：' + reviewStatus, cls: 'badge--muted'};
+    var badges = el('div', 'badge-row');
+    badges.appendChild(el('span', 'badge ' + reviewInfo.cls, reviewInfo.text));
+    badges.appendChild(el('span', 'badge ' + (merchant.enabled ? 'badge--ok' : 'badge--muted'), merchant.enabled ? '状态：已启用' : '状态：已停用'));
+    card.appendChild(badges);
     var actions = el('div', 'action-bar');
-    if (merchant.review_status === 'pending') {
+    if (reviewStatus === 'pending') {
       actions.appendChild(button('审核通过', 'btn--primary', function () {
-        apiPost('/admin/merchants/' + merchant.id + '/review', {action: 'approve'}).then(function () {
-          showToast('审核通过', 'info');
-          render();
-        }).catch(function (error) {
-          handleApiError(error);
+        openDialog({
+          title: '确认审核通过',
+          message: '确认通过商家「' + storeName + '」的入驻审核吗？',
+          confirmText: '确认通过',
+          onConfirm: function () {
+            apiPost('/admin/merchants/' + merchant.id + '/review', {action: 'approve'}).then(function () {
+              showToast('审核通过', 'info');
+              render();
+            }).catch(function (error) {
+              handleApiError(error);
+            });
+          }
         });
       }));
       actions.appendChild(button('驳回', 'btn--secondary', function () {
@@ -1440,12 +1670,20 @@
         });
       }));
     }
-    actions.appendChild(button(merchant.enabled ? '停用' : '启用', 'btn--secondary', function () {
-      apiPost('/admin/merchants/' + merchant.id + '/toggle', {}).then(function () {
-        showToast('启停状态已更新', 'info');
-        render();
-      }).catch(function (error) {
-        handleApiError(error);
+    var toggleLabel = merchant.enabled ? '停用' : '启用';
+    actions.appendChild(button(toggleLabel, 'btn--secondary', function () {
+      openDialog({
+        title: '确认' + toggleLabel + '商家',
+        message: '确认' + toggleLabel + '商家「' + storeName + '」吗？',
+        confirmText: '确认' + toggleLabel,
+        onConfirm: function () {
+          apiPost('/admin/merchants/' + merchant.id + '/toggle', {}).then(function () {
+            showToast('启停状态已更新', 'info');
+            render();
+          }).catch(function (error) {
+            handleApiError(error);
+          });
+        }
       });
     }));
     card.appendChild(actions);
@@ -1548,14 +1786,33 @@
         wrap.appendChild(emptyState('暂无审计记录。'));
         return;
       }
-      logs.forEach(function (log) {
-        var card = el('article', 'card');
-        card.appendChild(el('h2', 'card__title', log.action || '审计事件'));
-        card.appendChild(el('p', 'card__desc', '操作者 #' + log.actor_user_id + '（' + (log.actor_role || '') + '）'));
-        card.appendChild(el('p', 'card__desc', '对象：' + (log.target_type || '') + ' #' + (log.target_id || '')));
-        card.appendChild(el('p', 'card__desc', '结果：' + (log.result || '') + ' · ' + (log.created_at || '')));
-        wrap.appendChild(card);
+      var tableWrap = el('div', 'audit-table-wrap');
+      var table = el('table', 'table audit-table');
+      var thead = el('thead');
+      var headRow = el('tr');
+      ['时间', '操作者', '动作', '对象', '结果'].forEach(function (col) {
+        headRow.appendChild(el('th', '', col));
       });
+      thead.appendChild(headRow);
+      table.appendChild(thead);
+
+      var tbody = el('tbody');
+      logs.forEach(function (log) {
+        var tr = el('tr');
+        tr.appendChild(el('td', 'audit-time', log.created_at || '—'));
+        tr.appendChild(el('td', '', '#' + log.actor_user_id + (log.actor_role ? '（' + log.actor_role + '）' : '')));
+        tr.appendChild(el('td', '', log.action || '审计事件'));
+        tr.appendChild(el('td', '', (log.target_type || '') + ' #' + (log.target_id || '')));
+        var resultTd = el('td');
+        var resText = String(log.result || '—');
+        var ok = /ok|success|allow|pass|approved/i.test(resText);
+        resultTd.appendChild(el('span', 'badge ' + (ok ? 'badge--ok' : 'badge--warn'), resText));
+        tr.appendChild(resultTd);
+        tbody.appendChild(tr);
+      });
+      table.appendChild(tbody);
+      tableWrap.appendChild(table);
+      wrap.appendChild(tableWrap);
     }).catch(function (error) {
       clear(wrap);
       wrap.appendChild(errorState((error && error.message) || '审计日志加载失败', function () {
