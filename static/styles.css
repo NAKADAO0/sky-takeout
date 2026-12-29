@@ -1626,6 +1626,28 @@ a:hover {
   margin-bottom: var(--space-5);
 }
 
+@media (max-width: 1024px) {
+  .kpi-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .kpi-grid > *,
+  .kpi-card {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .kpi-card {
+    overflow-wrap: anywhere;
+  }
+
+  .kpi-card .icon,
+  .kpi-card svg {
+    max-width: 100%;
+    flex-shrink: 0;
+  }
+}
+
 .kpi-card {
   background: var(--color-surface);
   border: 1px solid var(--color-border);
@@ -1776,7 +1798,8 @@ a:hover {
   .store-list,
   #store-list,
   .menu-list,
-  #menu-list {
+  #menu-list,
+  .merchant-board {
     grid-template-columns: 1fr;
   }
   .hero {
@@ -1786,3 +1809,95 @@ a:hover {
     font-size: 26px;
   }
 }
+
+/* ==================================================================
+ * V1.2 图标与扩展美食主题（零外部依赖 / 安全内联 SVG）
+ * ================================================================== */
+
+.icon {
+  display: inline-block;
+  flex: none;
+  vertical-align: middle;
+  line-height: 1;
+}
+
+.search-bar__icon {
+  color: var(--color-text-muted);
+  align-self: center;
+  margin-left: 4px;
+}
+
+.category-bar__tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.kpi-card__icon {
+  color: var(--color-primary);
+  margin-bottom: 4px;
+}
+
+.empty-state__icon {
+  color: var(--color-primary);
+  opacity: 0.85;
+}
+
+.btn__label {
+  white-space: nowrap;
+}
+
+.btn .icon {
+  color: currentColor;
+}
+
+.field__error[hidden] {
+  display: none;
+}
+
+.dialog .form {
+  margin-top: var(--space-4);
+}
+
+.dialog .field__input,
+.dialog select.field__input {
+  background: #ffffff;
+  max-width: 100%;
+}
+
+/* 扩展美食封面主题（与 V1.1 暖食欲渐变一致） */
+.store-cover--hunan,
+.dish-cover--hunan {
+  background: linear-gradient(135deg, #fee2e2 0%, #fca5a5 50%, #dc2626 100%);
+}
+
+.store-cover--japanese,
+.dish-cover--japanese {
+  background: linear-gradient(135deg, #fef2f2 0%, #fecdd3 52%, #fb7185 100%);
+}
+
+.store-cover--noodle,
+.dish-cover--noodle {
+  background: linear-gradient(135deg, #fef3c7 0%, #fcd34d 52%, #ea580c 100%);
+}
+
+.store-cover--light,
+.dish-cover--light {
+  background: linear-gradient(135deg, #dcfce7 0%, #86efac 52%, #f59e0b 100%);
+}
+
+.store-cover--bakery,
+.dish-cover--bakery {
+  background: linear-gradient(135deg, #fef9c3 0%, #fde68a 52%, #d97706 100%);
+}
+
+.store-cover--dessert,
+.dish-cover--dessert {
+  background: linear-gradient(135deg, #fdf2f8 0%, #fbcfe8 52%, #f472b6 100%);
+}
+
+.store-cover--hot,
+.dish-cover--hot {
+  background: linear-gradient(135deg, #ffedd5 0%, #fdba74 52%, #dc2626 100%);
+}
+
