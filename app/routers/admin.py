@@ -42,6 +42,15 @@ class ReviewPayload(BaseModel):
     reject_reason: str | None = Field(default=None)
 
 
+class MerchantCreatePayload(BaseModel):
+    store_name: str = Field(...)
+    description: str | None = Field(default=None)
+    username: str = Field(...)
+    password: str = Field(...)
+    business_status: str = Field(default="open")
+    review_status: str = Field(default="approved")
+
+
 class CategoryPayload(BaseModel):
     name: str | None = Field(default=None)
     sort: int | None = Field(default=None)
@@ -138,6 +147,64 @@ def list_merchants(
     finally:
         conn.close()
     return {"items": [_row_to_merchant(row) for row in rows]}
+
+
+@router.post("/merchants")
+def create_merchant(
+    payload: MerchantCreatePayload,
+    request: Request,
+    admin: dict[str, Any] = Depends(_admin_dependency),
+) -> dict[str, Any]:
+    store_name = payload.store_name.strip()
+    description = (payload.description or "").strip()
+    username = payload.username.strip()
+    password = payload.password
+    business_status = payload.business_status
+    review_status = payload.review_status
+    audit_target = username or "new"
+    if (
+        not store_name
+        or not username
+        or len(password) < 6
+        or business_status not in ("open", "closed")
+        or review_status not in ("approved", "pending")
+    ):
+        _write_audit(admin, "merchant.create", "merchant", audit_target, "failed")
+        raise HTTPException(status_code=400, detail="VALIDATION_ERROR")
+
+    password_hash, salt = _db.hash_password(password)
+    now = _db.now_iso()
+    try:
+        with _transaction() as conn:
+            duplicate = conn.execute(
+                "SELECT id FROM users WHERE username = ?", (username,)
+            ).fetchone()
+            if duplicate is not None:
+                raise HTTPException(status_code=409, detail="CONFLICT")
+            try:
+                user_cursor = conn.execute(
+                    "INSERT INTO users (username, password_hash, salt, role, enabled, created_at, updated_at) "
+                    "VALUES (?, ?, ?, 'merchant', 1, ?, ?)",
+                    (username, password_hash, salt, now, now),
+                )
+                user_id = int(user_cursor.lastrowid)
+                merchant_cursor = conn.execute(
+                    "INSERT INTO merchants (user_id, store_name, description, review_status, reject_reason, "
+                    "enabled, business_status, created_at, updated_at) "
+                    "VALUES (?, ?, ?, ?, NULL, 1, ?, ?, ?)",
+                    (user_id, store_name, description, review_status, business_status, now, now),
+                )
+                merchant_id = int(merchant_cursor.lastrowid)
+            except sqlite3.IntegrityError as exc:
+                raise HTTPException(status_code=409, detail="CONFLICT") from exc
+            row = conn.execute(
+                "SELECT * FROM merchants WHERE id = ?", (merchant_id,)
+            ).fetchone()
+            _write_audit(admin, "merchant.create", "merchant", str(merchant_id), "success", conn=conn)
+    except HTTPException:
+        _write_audit(admin, "merchant.create", "merchant", audit_target, "failed")
+        raise
+    return {**_row_to_merchant(row), "username": username}
 
 
 @router.post("/merchants/{merchant_id}/review")
