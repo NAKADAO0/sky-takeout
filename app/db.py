@@ -153,7 +153,7 @@ _SEED_MERCHANTS: tuple[dict[str, object], ...] = (
         "username": "merchant4",
         "password": "merchant123",
         "store_name": "湘辣小馆",
-        "description": "地道湘菜，鲜辣下饭",
+        "description": "现炒湘菜，剁椒鲜辣下饭",
         "review_status": "approved",
         "business_status": "open",
         "enabled": 1,
@@ -162,7 +162,7 @@ _SEED_MERCHANTS: tuple[dict[str, object], ...] = (
         "username": "merchant5",
         "password": "merchant123",
         "store_name": "樱花定食屋",
-        "description": "日式定食，新鲜手作",
+        "description": "日式简餐，照烧豚骨现做",
         "review_status": "approved",
         "business_status": "open",
         "enabled": 1,
@@ -171,7 +171,7 @@ _SEED_MERCHANTS: tuple[dict[str, object], ...] = (
         "username": "merchant6",
         "password": "merchant123",
         "store_name": "橙光茶饮铺",
-        "description": "鲜果茶饮与手作甜品",
+        "description": "鲜果茶饮，清甜现摇不腻",
         "review_status": "approved",
         "business_status": "open",
         "enabled": 1,
@@ -180,7 +180,7 @@ _SEED_MERCHANTS: tuple[dict[str, object], ...] = (
         "username": "merchant7",
         "password": "merchant123",
         "store_name": "老街手工面",
-        "description": "手工面条，现煮现卖",
+        "description": "手擀鲜面，醇厚老汤慢熬",
         "review_status": "approved",
         "business_status": "open",
         "enabled": 1,
@@ -189,7 +189,7 @@ _SEED_MERCHANTS: tuple[dict[str, object], ...] = (
         "username": "merchant8",
         "password": "merchant123",
         "store_name": "青禾轻食社",
-        "description": "低脂轻食，健康均衡",
+        "description": "低卡沙拉，均衡高蛋白餐",
         "review_status": "approved",
         "business_status": "open",
         "enabled": 1,
@@ -198,7 +198,7 @@ _SEED_MERCHANTS: tuple[dict[str, object], ...] = (
         "username": "merchant9",
         "password": "merchant123",
         "store_name": "麦香烘焙坊",
-        "description": "现烤面包与精致甜品",
+        "description": "当日现烤，酥香面包甜点",
         "review_status": "approved",
         "business_status": "open",
         "enabled": 1,
@@ -213,63 +213,166 @@ _SEED_CUSTOMERS: tuple[dict[str, object], ...] = (
 
 # 种子菜品：判定键 (store_id, name, spec)，价格以整型「分」计。
 _SEED_DISHES: tuple[dict[str, object], ...] = (
-    {"store": "merchant1", "category": "川菜", "name": "宫保鸡丁", "price": 2800, "on_sale": 1, "description": "鸡腿肉配花生干辣椒，荔枝口酸甜微辣"},
-    {"store": "merchant1", "category": "川菜", "name": "麻婆豆腐", "price": 1800, "on_sale": 1, "description": "嫩豆腐配牛肉末与花椒，麻辣鲜香下饭"},
-    {"store": "merchant1", "category": "饮品", "name": "酸梅汤", "price": 800, "on_sale": 1, "description": "乌梅山楂慢熬，冰镇酸甜解辣"},
-    {"store": "merchant1", "category": "热销", "name": "水煮牛肉", "price": 4800, "on_sale": 1, "description": "嫩牛肉片浸红油麻辣汤底，配豆芽解腻"},
-    {"store": "merchant1", "category": "面食", "name": "担担面", "price": 1600, "on_sale": 1, "description": "细面拌肉臊芽菜与芝麻酱，麻辣干香"},
-    {"store": "merchant1", "category": "甜品", "name": "红糖冰粉", "price": 1200, "on_sale": 1, "description": "手搓冰粉配红糖浆与花生碎，清凉解辣"},
-    {"store": "merchant2", "category": "粤菜", "name": "白切鸡", "price": 3800, "on_sale": 1, "description": "清远鸡浸熟冰镇，皮爽肉滑配姜葱蓉"},
-    {"store": "merchant2", "category": "粤菜", "name": "豉汁排骨", "price": 3200, "on_sale": 1, "description": "豉香浓郁，排骨蒸至软嫩脱骨"},
-    {"store": "merchant2", "category": "饮品", "name": "冻柠茶", "price": 1000, "on_sale": 0, "description": "锡兰红茶配鲜柠檬，冰爽微涩回甘"},
-    {"store": "merchant2", "category": "热销", "name": "蜜汁叉烧", "price": 3600, "on_sale": 1, "description": "梅花肉慢烤刷蜜，焦香微甜"},
-    {"store": "merchant2", "category": "面食", "name": "鲜虾云吞面", "price": 2600, "on_sale": 1, "description": "竹升面配整颗鲜虾云吞，清汤鲜甜"},
-    {"store": "merchant2", "category": "甜品", "name": "杨枝甘露", "price": 1800, "on_sale": 1, "description": "芒果西柚椰浆西米，果香浓郁顺滑"},
-    {"store": "merchant3", "category": "热销", "name": "招牌炒饭", "price": 2000, "on_sale": 1, "description": "粒粒分明的蛋炒饭配叉烧丁与葱花"},
-    {"store": "merchant4", "category": "湘菜", "name": "剁椒鱼头", "price": 5800, "on_sale": 1, "description": "鲜鳙鱼头铺剁椒蒸制，鲜辣开胃"},
-    {"store": "merchant4", "category": "湘菜", "name": "小炒黄牛肉", "price": 4600, "on_sale": 1, "description": "黄牛肉配小米辣香菜爆炒，锅气十足"},
-    {"store": "merchant4", "category": "湘菜", "name": "农家一碗香", "price": 3200, "on_sale": 1, "description": "五花肉鸡蛋青椒同炒，香辣下饭"},
-    {"store": "merchant4", "category": "热销", "name": "辣椒炒肉", "price": 3600, "on_sale": 1, "description": "螺丝椒配前腿肉猛火快炒，湘味招牌"},
-    {"store": "merchant4", "category": "面食", "name": "长沙米粉", "price": 1800, "on_sale": 1, "description": "圆米粉配肉丝码子与酸豆角，汤鲜粉滑"},
-    {"store": "merchant4", "category": "甜品", "name": "糖油粑粑", "price": 1200, "on_sale": 1, "description": "糯米粑粑裹红糖浆，软糯香甜"},
-    {"store": "merchant4", "category": "饮品", "name": "冰镇酸梅汤", "price": 900, "on_sale": 1, "description": "乌梅山楂熬制，冰镇后酸甜生津"},
-    {"store": "merchant5", "category": "日料", "name": "三文鱼刺身", "price": 6800, "on_sale": 1, "description": "厚切三文鱼配山葵酱油，入口丰腴"},
-    {"store": "merchant5", "category": "日料", "name": "寿司拼盘", "price": 5800, "on_sale": 1, "description": "三文鱼、玉子、蟹柳等八贯握寿司"},
-    {"store": "merchant5", "category": "日料", "name": "鳗鱼饭", "price": 5200, "on_sale": 1, "description": "蒲烧鳗鱼刷酱烤香，铺于越光米饭"},
-    {"store": "merchant5", "category": "热销", "name": "照烧鸡排饭", "price": 3800, "on_sale": 1, "description": "鸡腿排煎至焦香，淋照烧汁配时蔬"},
-    {"store": "merchant5", "category": "面食", "name": "咖喱乌冬面", "price": 3200, "on_sale": 1, "description": "浓香咖喱汤底配弹牙乌冬与溏心蛋"},
-    {"store": "merchant5", "category": "甜品", "name": "抹茶大福", "price": 1600, "on_sale": 1, "description": "糯米皮包裹抹茶奶油与红豆馅"},
-    {"store": "merchant5", "category": "饮品", "name": "玄米茶", "price": 800, "on_sale": 1, "description": "烘焙玄米与绿茶冲泡，清香解腻"},
-    {"store": "merchant6", "category": "饮品", "name": "满杯橙子", "price": 1800, "on_sale": 1, "description": "鲜橙切片配茉莉绿茶，果香清甜"},
-    {"store": "merchant6", "category": "饮品", "name": "珍珠奶茶", "price": 1600, "on_sale": 1, "description": "锡兰红茶配鲜奶与黑糖珍珠，醇厚弹牙"},
-    {"store": "merchant6", "category": "饮品", "name": "柠檬绿茶", "price": 1400, "on_sale": 1, "description": "手打柠檬配绿茶，清爽微酸"},
-    {"store": "merchant6", "category": "甜品", "name": "芒果西米露", "price": 1800, "on_sale": 1, "description": "新鲜芒果打浆配椰奶西米，香甜顺滑"},
-    {"store": "merchant6", "category": "甜品", "name": "草莓奶昔", "price": 2000, "on_sale": 1, "description": "草莓与鲜奶冰沙搅打，酸甜浓郁"},
-    {"store": "merchant6", "category": "热销", "name": "多肉葡萄", "price": 2000, "on_sale": 1, "description": "巨峰葡萄果肉配芝士奶盖，咸甜交织"},
-    {"store": "merchant6", "category": "轻食", "name": "水果酸奶碗", "price": 2200, "on_sale": 1, "description": "无糖酸奶配当季水果与燕麦脆"},
-    {"store": "merchant6", "category": "烘焙", "name": "橙香玛德琳", "price": 1200, "on_sale": 1, "description": "橙皮屑玛德琳蛋糕，外脆内润"},
-    {"store": "merchant7", "category": "面食", "name": "红烧牛肉面", "price": 3200, "on_sale": 1, "description": "牛腩慢炖入味，手工拉面配浓郁红汤"},
-    {"store": "merchant7", "category": "面食", "name": "番茄鸡蛋面", "price": 1800, "on_sale": 1, "description": "酸甜番茄炒蛋浇头，家常温暖"},
-    {"store": "merchant7", "category": "面食", "name": "葱油拌面", "price": 1500, "on_sale": 1, "description": "小火熬制葱油拌细面，葱香四溢"},
-    {"store": "merchant7", "category": "热销", "name": "招牌炸酱面", "price": 2200, "on_sale": 1, "description": "五花肉丁炸酱配黄瓜丝，咸香浓郁"},
-    {"store": "merchant7", "category": "轻食", "name": "凉拌鸡丝面", "price": 2400, "on_sale": 1, "description": "手撕鸡丝配黄瓜与芝麻酱，清爽开胃"},
-    {"store": "merchant7", "category": "甜品", "name": "酒酿小圆子", "price": 1400, "on_sale": 1, "description": "酒酿桂花配糯米小圆子，香甜软糯"},
-    {"store": "merchant7", "category": "饮品", "name": "冰豆浆", "price": 800, "on_sale": 1, "description": "现磨黄豆冰镇，豆香醇厚"},
-    {"store": "merchant8", "category": "轻食", "name": "鸡胸肉沙拉", "price": 3200, "on_sale": 1, "description": "低温鸡胸配混合生菜与小番茄，低脂饱腹"},
-    {"store": "merchant8", "category": "轻食", "name": "牛油果藜麦碗", "price": 3800, "on_sale": 1, "description": "牛油果、藜麦与烤南瓜，营养均衡"},
-    {"store": "merchant8", "category": "轻食", "name": "全麦三明治", "price": 2600, "on_sale": 1, "description": "全麦面包夹鸡胸、生菜与番茄"},
-    {"store": "merchant8", "category": "热销", "name": "照烧鸡腿糙米饭", "price": 3600, "on_sale": 1, "description": "去骨鸡腿配糙米与西兰花，酱香微甜"},
-    {"store": "merchant8", "category": "饮品", "name": "冷压果蔬汁", "price": 1600, "on_sale": 1, "description": "苹果胡萝卜橙子冷压，清甜无添加"},
-    {"store": "merchant8", "category": "甜品", "name": "酸奶水果杯", "price": 1800, "on_sale": 1, "description": "无糖酸奶配当季水果与燕麦脆"},
-    {"store": "merchant8", "category": "面食", "name": "荞麦冷面", "price": 2400, "on_sale": 1, "description": "荞麦面配鸡丝黄瓜与芝麻醋汁"},
-    {"store": "merchant9", "category": "烘焙", "name": "牛角包", "price": 1200, "on_sale": 1, "description": "法式黄油层层开酥，外脆内软"},
-    {"store": "merchant9", "category": "烘焙", "name": "全麦吐司", "price": 1600, "on_sale": 1, "description": "全麦粉低温发酵，麦香扎实"},
-    {"store": "merchant9", "category": "烘焙", "name": "蒜香法棍", "price": 1400, "on_sale": 1, "description": "法棍切片抹蒜香黄油烘烤，酥脆咸香"},
-    {"store": "merchant9", "category": "甜品", "name": "提拉米苏", "price": 2800, "on_sale": 1, "description": "马斯卡彭配咖啡酒与可可粉，绵密微苦"},
-    {"store": "merchant9", "category": "甜品", "name": "巴斯克芝士蛋糕", "price": 2600, "on_sale": 1, "description": "高温烤制焦香表皮，内里流心浓郁"},
-    {"store": "merchant9", "category": "热销", "name": "葡式蛋挞", "price": 1000, "on_sale": 1, "description": "酥皮包裹嫩滑蛋奶馅，现烤焦香"},
-    {"store": "merchant9", "category": "饮品", "name": "拿铁咖啡", "price": 1800, "on_sale": 1, "description": "意式浓缩配丝滑鲜奶，醇香平衡"},
-    {"store": "merchant9", "category": "轻食", "name": "火腿芝士三明治", "price": 2200, "on_sale": 1, "description": "火腿芝士配生菜番茄，咸香饱腹"},
+    {
+        "store": "merchant1", "category": "川菜", "name": "宫保鸡丁",
+        "price": 2800, "on_sale": 1, "description": "鸡丁嫩滑配香脆花生，酸甜微辣",
+    },
+    {
+        "store": "merchant1", "category": "川菜", "name": "麻婆豆腐",
+        "price": 1800, "on_sale": 1, "description": "嫩豆腐裹满麻辣肉末红油",
+    },
+    {
+        "store": "merchant1", "category": "饮品", "name": "酸梅汤",
+        "price": 800, "on_sale": 1, "description": "古法熬制，解辣生津",
+    },
+    {
+        "store": "merchant1", "category": "川菜", "name": "水煮牛肉",
+        "price": 4600, "on_sale": 1, "description": "鲜嫩牛肉配豆芽莴笋，麻辣鲜烫",
+    },
+    {
+        "store": "merchant1", "category": "热销", "name": "夫妻肺片",
+        "price": 3200, "on_sale": 1, "description": "红油秘制拌汁，牛舌牛肚脆嫩",
+    },
+    {
+        "store": "merchant1", "category": "甜品", "name": "红糖糍粑",
+        "price": 1600, "on_sale": 1, "description": "外酥里糯，浇淋手工黄豆粉红糖",
+    },
+    {
+        "store": "merchant2", "category": "粤菜", "name": "白切鸡",
+        "price": 3800, "on_sale": 1, "description": "皮爽肉滑，配姜葱蓉蘸碟",
+    },
+    {
+        "store": "merchant2", "category": "粤菜", "name": "豉汁排骨",
+        "price": 3200, "on_sale": 1, "description": "广式蒸笼排骨，蒜香豉味浓郁",
+    },
+    {
+        "store": "merchant2", "category": "饮品", "name": "冻柠茶",
+        "price": 1000, "on_sale": 0, "description": "港式锡兰红茶配香水柠檬",
+    },
+    {
+        "store": "merchant2", "category": "粤菜", "name": "水晶虾饺",
+        "price": 2800, "on_sale": 1, "description": "晶莹澄皮裹整颗鲜虾仁",
+    },
+    {
+        "store": "merchant2", "category": "热销", "name": "干炒牛河",
+        "price": 3000, "on_sale": 1, "description": "猛火镬气十足，河粉干爽嫩滑",
+    },
+    {
+        "store": "merchant2", "category": "甜品", "name": "双皮奶",
+        "price": 1500, "on_sale": 1, "description": "顺德水牛奶蒸制，奶香丝滑",
+    },
+    {
+        "store": "merchant3", "category": "热销", "name": "招牌炒饭",
+        "price": 2000, "on_sale": 1, "description": "粒粒分明蛋炒饭",
+    },
+    {
+        "store": "merchant4", "category": "湘菜", "name": "剁椒鱼头",
+        "price": 5800, "on_sale": 1, "description": "现剁坛子红椒清蒸鲜鱼头",
+    },
+    {
+        "store": "merchant4", "category": "湘菜", "name": "农家小炒肉",
+        "price": 3400, "on_sale": 1, "description": "螺丝椒爆炒五花肉，锅气满满",
+    },
+    {
+        "store": "merchant4", "category": "湘菜", "name": "小炒黄牛肉",
+        "price": 4800, "on_sale": 1, "description": "小米辣蒜香猛火快炒嫩牛肉",
+    },
+    {
+        "store": "merchant4", "category": "热销", "name": "擂椒皮蛋",
+        "price": 2200, "on_sale": 1, "description": "炭烤青椒手擂溏心皮蛋",
+    },
+    {
+        "store": "merchant4", "category": "甜品", "name": "手搓冰粉",
+        "price": 1200, "on_sale": 1, "description": "配山楂碎、葡萄干与红糖浆",
+    },
+    {
+        "store": "merchant5", "category": "日料", "name": "照烧鸡排饭",
+        "price": 3600, "on_sale": 1, "description": "焦香鸡腿排淋秘制照烧酱配温泉蛋",
+    },
+    {
+        "store": "merchant5", "category": "日料", "name": "豚骨叉烧拉面",
+        "price": 3800, "on_sale": 1, "description": "12 小时熬制奶白豚骨高汤",
+    },
+    {
+        "store": "merchant5", "category": "日料", "name": "鳗鱼玉子饭",
+        "price": 4800, "on_sale": 1, "description": "蒲烧鳗鱼配厚蛋烧与越光米",
+    },
+    {
+        "store": "merchant5", "category": "热销", "name": "章鱼小丸子",
+        "price": 1800, "on_sale": 1, "description": "木鱼花海苔碎配日式照烧酱",
+    },
+    {
+        "store": "merchant5", "category": "甜品", "name": "抹茶大福",
+        "price": 1600, "on_sale": 1, "description": "宇治抹茶皮裹淡奶油红豆馅",
+    },
+    {
+        "store": "merchant6", "category": "饮品", "name": "杨枝甘露",
+        "price": 2200, "on_sale": 1, "description": "大颗台农芒、西柚粒配丝滑椰奶",
+    },
+    {
+        "store": "merchant6", "category": "饮品", "name": "满杯鲜橙",
+        "price": 1800, "on_sale": 1, "description": "现切鲜橙暴打四季春茶底",
+    },
+    {
+        "store": "merchant6", "category": "饮品", "name": "桂花乌龙",
+        "price": 1500, "on_sale": 1, "description": "清香干桂花融汇高山乌龙茶",
+    },
+    {
+        "store": "merchant6", "category": "甜品", "name": "芒芒冰酪",
+        "price": 2400, "on_sale": 1, "description": "绵密酸奶冰酪配新鲜芒果丁",
+    },
+    {
+        "store": "merchant7", "category": "面食", "name": "红烧牛肉面",
+        "price": 2800, "on_sale": 1, "description": "大块牛腱慢炖，手擀面筋道弹牙",
+    },
+    {
+        "store": "merchant7", "category": "面食", "name": "重庆酸辣粉",
+        "price": 1900, "on_sale": 1, "description": "纯红薯粉配香醋红油与脆豌豆",
+    },
+    {
+        "store": "merchant7", "category": "面食", "name": "葱油拌面",
+        "price": 1600, "on_sale": 1, "description": "慢炸香葱油拌手擀细面",
+    },
+    {
+        "store": "merchant7", "category": "热销", "name": "香卤溏心蛋",
+        "price": 500, "on_sale": 1, "description": "老卤汁浸润 6 小时",
+    },
+    {
+        "store": "merchant8", "category": "轻食", "name": "烟熏鸡胸沙拉",
+        "price": 3200, "on_sale": 1, "description": "低脂鸡胸配牛油果、圣女果与油醋汁",
+    },
+    {
+        "store": "merchant8", "category": "轻食", "name": "牛油果全麦吐司",
+        "price": 2600, "on_sale": 1, "description": "现烤全麦厚吐司叠水波蛋与牛油果",
+    },
+    {
+        "store": "merchant8", "category": "轻食", "name": "黑椒牛肉谷物碗",
+        "price": 3800, "on_sale": 1, "description": "藜麦糙米打底配黑椒牛肉与西兰花",
+    },
+    {
+        "store": "merchant8", "category": "饮品", "name": "鲜榨阳光橙汁",
+        "price": 1800, "on_sale": 1, "description": "不加水不加糖，当日鲜果冷榨",
+    },
+    {
+        "store": "merchant9", "category": "烘焙", "name": "海盐黄油可颂",
+        "price": 1400, "on_sale": 1, "description": "法国黄油层层起酥，外脆内软",
+    },
+    {
+        "store": "merchant9", "category": "烘焙", "name": "蒜香法棍切片",
+        "price": 1600, "on_sale": 1, "description": "欧式脆皮法棍抹现调欧芹蒜蓉酱",
+    },
+    {
+        "store": "merchant9", "category": "甜品", "name": "巴斯克芝士",
+        "price": 2800, "on_sale": 1, "description": "焦香表面配流心乳酪内馅",
+    },
+    {
+        "store": "merchant9", "category": "甜品", "name": "草莓奶油千层",
+        "price": 3000, "on_sale": 1, "description": "薄嫩可丽饼夹动物奶油与鲜草莓",
+    },
+    {
+        "store": "merchant9", "category": "饮品", "name": "手冲澳白拿铁",
+        "price": 2200, "on_sale": 1, "description": "中深烘拼配浓缩配绵密热奶泡",
+    },
 )
 
 # 与 app/auth.py 同口径的口令派生，仅在种子首次插入时生成。
@@ -531,9 +634,8 @@ def _seed_dishes(
         store_id = store_ids[str(spec["store"])]
         category_id = category_ids[str(spec["category"])]
         name = str(spec["name"])
-        description = str(spec.get("description", ""))
         row = conn.execute(
-            "SELECT id, description FROM dishes WHERE store_id = ? AND name = ? AND spec = ?",
+            "SELECT id FROM dishes WHERE store_id = ? AND name = ? AND spec = ?",
             (store_id, name, "standard"),
         ).fetchone()
         if row is None:
@@ -546,18 +648,13 @@ def _seed_dishes(
                     category_id,
                     name,
                     int(spec["price"]),
-                    description,
+                    str(spec.get("description", "")),
                     int(spec["on_sale"]),
                     created_at,
                     created_at,
                 ),
             )
             inserted += 1
-        elif description and not str(row["description"] or "").strip():
-            conn.execute(
-                "UPDATE dishes SET description = ?, updated_at = ? WHERE id = ?",
-                (description, now_iso(), int(row["id"])),
-            )
     return inserted
 
 
@@ -569,15 +666,17 @@ def init_db(conn: sqlite3.Connection) -> dict[str, int]:
     with transaction(conn):
         init_schema(conn)
         conn.execute("CREATE TABLE IF NOT EXISTS wp3_seed_state (name TEXT PRIMARY KEY)")
+        seeded = conn.execute(
+            "SELECT 1 FROM wp3_seed_state WHERE name = ?", ("dishes",)
+        ).fetchone()
         _seed_user(conn, str(_SEED_ADMIN["username"]), str(_SEED_ADMIN["password"]), "admin")
         for customer in _SEED_CUSTOMERS:
             _seed_user(conn, str(customer["username"]), str(customer["password"]), "customer")
         category_ids = _seed_category_ids(conn)
         store_ids = _seed_merchants(conn)
-        _seed_dishes(conn, store_ids, category_ids)
-        conn.execute(
-            "INSERT OR IGNORE INTO wp3_seed_state (name) VALUES (?)", ("dishes",)
-        )
+        if seeded is None:
+            _seed_dishes(conn, store_ids, category_ids)
+            conn.execute("INSERT INTO wp3_seed_state (name) VALUES (?)", ("dishes",))
     return table_counts(conn)
 
 
