@@ -84,6 +84,95 @@
     return Array.prototype.slice.call((root || document).querySelectorAll(selector));
   }
 
+  var ICON_PATHS = {
+    store: ['M4 9l1.5-4h13L20 9', 'M5 9v10h14V9', 'M4 9h16', 'M9 19v-5h6v5'],
+    orders: ['M7 3h10v18l-2-1.5L13 21l-2-1.5L9 21l-2-1.5V3Z', 'M9 8h6', 'M9 12h6'],
+    cart: ['M3 4h2l2.5 10h10L20 7H6', 'M9 19h.01', 'M17 19h.01'],
+    truck: ['M3 7h11v9H3Z', 'M14 10h4l3 3v3h-7Z', 'M7 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z', 'M18 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z'],
+    dish: ['M4 12h16a8 8 0 0 1-16 0Z', 'M8 8c0-2 2-3 2-5', 'M14 8c0-2 2-3 2-5'],
+    admin: ['M12 3l7 3v5c0 4-3 8-7 10-4-2-7-6-7-10V6Z', 'M9 12l2 2 4-4'],
+    category: ['M4 6h16', 'M4 12h16', 'M4 18h10'],
+    audit: ['M6 3h9l3 3v15H6Z', 'M9 10h6', 'M9 14h6', 'M9 18h3'],
+    search: ['M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14Z', 'M20 20l-4-4'],
+    flame: ['M12 3c3 4 5 6 5 10a5 5 0 0 1-10 0c0-3 2-4 3-7', 'M12 13c1.5 2 2 2.5 2 4a2 2 0 0 1-4 0c0-1.5 1-2.5 2-4Z'],
+    fish: ['M3 12c3-4 8-5 12-2 2-2 4-2 6-2-1 2-1 4 0 6-2 0-4 0-6-2-4 3-9 2-12-2Z', 'M9 11h.01'],
+    bowl: ['M4 12h16a8 8 0 0 1-16 0Z', 'M7 21h10', 'M8 7c0-2 3-2 3-4', 'M13 7c0-2 3-2 3-4'],
+    leaf: ['M5 19c0-8 5-13 14-14-1 9-6 14-14 14Z', 'M5 19l7-7'],
+    bread: ['M5 12a7 7 0 0 1 14 0v6H5Z', 'M9 8v10', 'M13 8v10'],
+    cake: ['M5 11h14v8H5Z', 'M5 15h14', 'M9 11V8', 'M13 11V7', 'M17 11V8'],
+    cup: ['M7 8h10l-1.5 12h-7Z', 'M6 8h12', 'M12 8l2-5'],
+    clock: ['M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16Z', 'M12 8v4l3 2'],
+    check: ['M5 12l4 4 10-10'],
+    flag: ['M6 21V4', 'M6 5h11l-2 4 2 4H6'],
+    plus: ['M12 5v14', 'M5 12h14'],
+    close: ['M6 6l12 12', 'M18 6L6 18'],
+    edit: ['M4 20h4l10-10-4-4L4 16Z', 'M13 7l4 4'],
+    refresh: ['M20 11a8 8 0 1 0-2 6', 'M20 5v6h-6'],
+    logout: ['M10 4H5v16h5', 'M14 8l4 4-4 4', 'M8 12h10'],
+    login: ['M10 4h9v16h-9', 'M4 12h11', 'M11 8l4 4-4 4'],
+    user: ['M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z', 'M5 20c1-4 4-5 7-5s6 1 7 5'],
+    empty: ['M4 7h16v12H4Z', 'M4 7l3-3h10l3 3', 'M9 12h6'],
+    spark: ['M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2Z']
+  };
+
+  function icon(name, size) {
+    var ns = 'http://www.w3.org/2000/svg';
+    var px = size || 18;
+    var svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('xmlns', ns);
+    svg.setAttribute('width', String(px));
+    svg.setAttribute('height', String(px));
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('focusable', 'false');
+    svg.setAttribute('class', 'icon');
+    (ICON_PATHS[name] || ICON_PATHS.spark).forEach(function (d) {
+      var path = document.createElementNS(ns, 'path');
+      path.setAttribute('d', d);
+      svg.appendChild(path);
+    });
+    return svg;
+  }
+
+  var BUTTON_ICONS = {
+    '搜索': 'search',
+    '进店点餐': 'store',
+    '+ 加入购物车': 'cart',
+    '移除': 'close',
+    '去选店铺': 'store',
+    '去下单': 'check',
+    '去点餐': 'dish',
+    '提交订单': 'check',
+    '立即支付': 'check',
+    '取消订单': 'close',
+    '确认收货': 'check',
+    '刷新重试': 'refresh',
+    '登录': 'login',
+    '注册': 'user',
+    '退出登录': 'logout',
+    '接单': 'check',
+    '拒单': 'close',
+    '开始配送': 'truck',
+    '完成订单': 'flag',
+    '新增菜品': 'plus',
+    '新增分类': 'plus',
+    '+ 添加店铺': 'plus',
+    '确认添加': 'plus',
+    '编辑': 'edit',
+    '保存': 'check',
+    '删除': 'close',
+    '审核通过': 'check',
+    '驳回': 'close',
+    '停用': 'close',
+    '启用': 'check',
+    '软停用': 'close'
+  };
+
   function readStorage() {
     try {
       state.token = global.localStorage.getItem(TOKEN_KEY) || null;
@@ -218,7 +307,7 @@
     if (!overlay) {
       return;
     }
-    overlay.innerHTML = '';
+    clear(overlay);
     overlay.hidden = false;
     dialogState.lastFocus = document.activeElement;
 
@@ -382,7 +471,7 @@
       return;
     }
     overlay.hidden = true;
-    overlay.innerHTML = '';
+    clear(overlay);
     overlay.onkeydown = null;
     overlay.onclick = null;
     if (!silent && dialogState.lastFocus && typeof dialogState.lastFocus.focus === 'function') {
@@ -458,9 +547,14 @@
     return node;
   }
 
-  function button(label, className, onClick) {
-    var btn = el('button', 'btn ' + (className || 'btn--secondary'), label);
+  function button(label, className, onClick, iconName) {
+    var btn = el('button', 'btn ' + (className || 'btn--secondary'));
     btn.type = 'button';
+    var resolvedIcon = iconName || BUTTON_ICONS[label];
+    if (resolvedIcon) {
+      btn.appendChild(icon(resolvedIcon, 16));
+    }
+    btn.appendChild(el('span', 'btn__label', label));
     btn.addEventListener('click', onClick);
     return btn;
   }
@@ -471,6 +565,9 @@
 
   function emptyState(text) {
     var box = el('div', 'empty-state');
+    var ic = icon('empty', 32);
+    ic.setAttribute('class', 'icon empty-state__icon');
+    box.appendChild(ic);
     box.appendChild(el('p', 'empty-state__text', text));
     return box;
   }
@@ -489,23 +586,25 @@
     var nav = $('#role-nav');
     clear(nav);
     var links = [];
-    links.push({label: '店铺', hash: '#/stores'});
+    links.push({label: '店铺', hash: '#/stores', icon: 'store'});
     if (state.user) {
-      links.push({label: '我的订单', hash: '#/orders'});
-      links.push({label: '购物车', hash: '#/cart'});
+      links.push({label: '我的订单', hash: '#/orders', icon: 'orders'});
+      links.push({label: '购物车', hash: '#/cart', icon: 'cart'});
       if (state.user.role === 'merchant') {
-        links.push({label: '商家订单看板', hash: '#/merchant/orders'});
-        links.push({label: '菜品管理', hash: '#/merchant/dishes'});
+        links.push({label: '商家订单看板', hash: '#/merchant/orders', icon: 'truck'});
+        links.push({label: '菜品管理', hash: '#/merchant/dishes', icon: 'dish'});
       }
       if (state.user.role === 'admin') {
-        links.push({label: '商家审核', hash: '#/admin/merchants'});
-        links.push({label: '分类维护', hash: '#/admin/categories'});
-        links.push({label: '审计日志', hash: '#/admin/audit-logs'});
+        links.push({label: '商家审核', hash: '#/admin/merchants', icon: 'admin'});
+        links.push({label: '分类维护', hash: '#/admin/categories', icon: 'category'});
+        links.push({label: '审计日志', hash: '#/admin/audit-logs', icon: 'audit'});
       }
     }
     links.forEach(function (item) {
-      var a = el('a', 'nav__link', item.label);
+      var a = el('a', 'nav__link');
       a.href = item.hash;
+      a.appendChild(icon(item.icon, 16));
+      a.appendChild(el('span', '', item.label));
       nav.appendChild(a);
     });
   }
@@ -658,11 +757,21 @@
     categoryPills.id = 'store-category-pills';
     categoryPills.setAttribute('aria-label', '店铺分类快捷筛选');
     var quickCats = [
-      {key: 'all', label: '全部门店'},
-      {key: '川', label: '川湘热辣'},
-      {key: '粤', label: '粤式鲜味'},
-      {key: 'open', label: '营业中'}
+      {key: 'all', label: '全部门店', icon: 'store'},
+      {key: 'hot-spicy', label: '川湘热辣', icon: 'flame'},
+      {key: 'canton', label: '粤式鲜味', icon: 'fish'},
+      {key: 'jp-noodle', label: '日料面食', icon: 'bowl'},
+      {key: 'light-bakery', label: '轻食烘焙', icon: 'leaf'},
+      {key: 'drink-dessert', label: '饮品甜品', icon: 'cup'},
+      {key: 'open', label: '营业中', icon: 'clock'}
     ];
+    var STORE_CATEGORY_PATTERNS = {
+      'hot-spicy': /川|湘|辣|麻|火锅|串/,
+      'canton': /粤|广式|港式|潮汕|海鲜|清蒸|烧腊|点心|白切|虾饺/,
+      'jp-noodle': /日料|日式|定食|寿司|刺身|面|拉面|粉/,
+      'light-bakery': /轻食|沙拉|健康|烘焙|面包|吐司|可颂|麦香/,
+      'drink-dessert': /饮品|茶|咖啡|奶茶|甜品|糖水|蛋糕|烘焙|橙光/
+    };
 
     var listWrap = el('div', 'store-list');
     listWrap.id = 'store-list';
@@ -673,9 +782,11 @@
       clear(categoryPills);
       quickCats.forEach(function (cat) {
         var active = activeStoreCategory === cat.key;
-        var pill = el('button', 'category-bar__tab' + (active ? ' category-bar__tab--active is-active' : ''), cat.label);
+        var pill = el('button', 'category-bar__tab' + (active ? ' category-bar__tab--active is-active' : ''));
         pill.type = 'button';
         pill.setAttribute('aria-pressed', active ? 'true' : 'false');
+        pill.appendChild(icon(cat.icon, 15));
+        pill.appendChild(el('span', '', cat.label));
         pill.addEventListener('click', function () {
           activeStoreCategory = cat.key;
           renderQuickPills();
@@ -693,13 +804,15 @@
       var filtered = allStores.filter(function (store) {
         var name = String((store && store.store_name) || '');
         var desc = String((store && store.description) || '');
+        var haystack = name + ' ' + desc;
         var matchCat = true;
         if (activeStoreCategory === 'open') {
           matchCat = store && store.business_status === 'open';
         } else if (activeStoreCategory !== 'all') {
-          matchCat = (name + desc).indexOf(activeStoreCategory) !== -1;
+          var pattern = STORE_CATEGORY_PATTERNS[activeStoreCategory];
+          matchCat = pattern ? pattern.test(haystack) : haystack.indexOf(activeStoreCategory) !== -1;
         }
-        var matchQ = !q || name.toLowerCase().indexOf(q) !== -1 || desc.toLowerCase().indexOf(q) !== -1;
+        var matchQ = !q || haystack.toLowerCase().indexOf(q) !== -1;
         return matchCat && matchQ;
       });
       if (!filtered.length) {
@@ -719,6 +832,9 @@
       }
     });
     var searchBtn = button('搜索', 'btn--primary', applyStoreFilter);
+    var searchIcon = icon('search', 18);
+    searchIcon.setAttribute('class', 'icon search-bar__icon');
+    searchWrap.appendChild(searchIcon);
     searchWrap.appendChild(input);
     searchWrap.appendChild(searchBtn);
     main.appendChild(searchWrap);
@@ -748,14 +864,35 @@
 
   function detectFoodTheme(text) {
     var s = String(text || '');
-    if (/川|辣|宫保|麻婆|毛血旺|水煮|麻辣/.test(s)) {
+    if (/湘|剁椒|小炒|口味虾|臭豆腐/.test(s)) {
+      return { kind: 'hunan', pill: '湘辣鲜香' };
+    }
+    if (/川|辣|宫保|麻婆|毛血旺|水煮|麻辣|火锅|串串/.test(s)) {
       return { kind: 'spicy', pill: '川香招牌' };
     }
-    if (/粤|清|汤|蒸|粥|白切|虾饺|点心/.test(s)) {
+    if (/日料|日式|寿司|刺身|鳗鱼|天妇罗|定食|照烧|樱花|味噌|丼/.test(s)) {
+      return { kind: 'japanese', pill: '和风日料' };
+    }
+    if (/面|粉|拉面|拌面|手工面|馄饨|水饺|饺子/.test(s)) {
+      return { kind: 'noodle', pill: '手作面食' };
+    }
+    if (/轻食|沙拉|藜麦|鸡胸|牛油果|全麦|低卡|青禾|三明治/.test(s)) {
+      return { kind: 'light', pill: '轻食健康' };
+    }
+    if (/烘焙|面包|吐司|可颂|贝果|曲奇|蛋挞|麦香/.test(s)) {
+      return { kind: 'bakery', pill: '现烤烘焙' };
+    }
+    if (/甜品|蛋糕|布丁|提拉米苏|慕斯|双皮奶|杨枝甘露|糖水/.test(s)) {
+      return { kind: 'dessert', pill: '甜蜜甜品' };
+    }
+    if (/饮|茶|汁|水|奶|咖啡|果|豆浆|柠檬|酸梅/.test(s)) {
+      return { kind: 'drink', pill: '冰爽饮品' };
+    }
+    if (/粤|清蒸|老火汤|靓汤|汤|粥|白切|虾饺|点心|烧鹅|叉烧|排骨|豉汁/.test(s)) {
       return { kind: 'canton', pill: '粤式鲜味' };
     }
-    if (/饮|茶|汁|水|奶|咖啡|果|豆浆/.test(s)) {
-      return { kind: 'drink', pill: '冰爽饮品' };
+    if (/热销|招牌|推荐|爆款|热卖/.test(s)) {
+      return { kind: 'hot', pill: '热销爆款' };
     }
     return { kind: 'warm', pill: '匠心推荐' };
   }
@@ -777,32 +914,115 @@
     }
 
     if (kind === 'spicy') {
-      add('circle', { cx: 32, cy: 36, r: 20, fill: '#fff7ed', opacity: '0.92' });
-      add('path', { d: 'M14 34h36a18 18 0 0 1-36 0Z', fill: '#dc2626' });
-      add('path', { d: 'M16 34c2-7 8-11 16-11s14 4 16 11Z', fill: '#fb923c' });
-      add('path', { d: 'M24 20c0-4 2-6 2-8M32 18c0-4 2-6 2-8M40 20c0-4 2-6 2-8', stroke: '#ffffff', 'stroke-width': '2.5', 'stroke-linecap': 'round', fill: 'none' });
-      add('circle', { cx: 26, cy: 31, r: 2.5, fill: '#fef08a' });
-      add('circle', { cx: 36, cy: 30, r: 2.2, fill: '#dc2626' });
+      add('circle', { cx: 32, cy: 35, r: 23, fill: '#fff7ed', opacity: '0.92' });
+      add('path', { d: 'M12 33h40a20 20 0 0 1-40 0Z', fill: '#dc2626' });
+      add('path', { d: 'M15 33c2-7 8-11 17-11s15 4 17 11Z', fill: '#fb923c' });
+      add('path', { d: 'M12 36c8 5 32 5 40 0', stroke: '#b91c1c', 'stroke-width': '2', fill: 'none' });
+      add('path', { d: 'M24 17c0-4 2-6 2-9M32 15c0-4 2-6 2-9M40 17c0-4 2-6 2-9', stroke: '#ffffff', 'stroke-width': '2.4', 'stroke-linecap': 'round', fill: 'none' });
+      add('path', { d: 'M22 30c3-3 6-3 9 0-3 3-6 3-9 0ZM36 29c2-2 4-2 6 0-2 2-4 2-6 0Z', fill: '#fef08a' });
+      add('circle', { cx: 29, cy: 28, r: 2, fill: '#991b1b' });
+      add('circle', { cx: 38, cy: 31, r: 1.8, fill: '#991b1b' });
+      add('path', { d: 'M20 53h24', stroke: '#fdba74', 'stroke-width': '3', 'stroke-linecap': 'round' });
+    } else if (kind === 'hunan') {
+      add('circle', { cx: 32, cy: 35, r: 23, fill: '#fef2f2', opacity: '0.92' });
+      add('path', { d: 'M13 34h38a19 19 0 0 1-38 0Z', fill: '#b91c1c' });
+      add('ellipse', { cx: 32, cy: 34, rx: 18, ry: 5, fill: '#f97316' });
+      add('path', { d: 'M23 28c2-5 6-8 9-8s7 3 9 8', fill: '#fbbf24' });
+      add('path', { d: 'M20 29l5 6-2 4M30 26l2 7-3 4M40 28l-4 6 1 4M46 30l-6 5', stroke: '#15803d', 'stroke-width': '3', 'stroke-linecap': 'round', fill: 'none' });
+      add('path', { d: 'M22 17c0-4 2-5 2-8M32 15c0-4 2-5 2-8M42 17c0-4 2-5 2-8', stroke: '#ffffff', 'stroke-width': '2.4', 'stroke-linecap': 'round', fill: 'none' });
+      add('circle', { cx: 27, cy: 31, r: 2.2, fill: '#fde047' });
+      add('circle', { cx: 37, cy: 30, r: 2, fill: '#fde047' });
     } else if (kind === 'canton') {
-      add('circle', { cx: 32, cy: 34, r: 20, fill: '#ecfdf5', opacity: '0.92' });
-      add('path', { d: 'M14 35h36a18 18 0 0 1-36 0Z', fill: '#0f766e' });
-      add('rect', { x: 18, y: 29, width: 28, height: 6, rx: 3, fill: '#fde68a' });
-      add('circle', { cx: 25, cy: 26, r: 5, fill: '#ffffff' });
-      add('circle', { cx: 39, cy: 26, r: 5, fill: '#ffffff' });
-      add('circle', { cx: 32, cy: 23, r: 5, fill: '#fef3c7' });
+      add('circle', { cx: 32, cy: 34, r: 23, fill: '#ecfdf5', opacity: '0.92' });
+      add('path', { d: 'M16 36h32a16 16 0 0 1-32 0Z', fill: '#0f766e' });
+      add('path', { d: 'M16 36h32', stroke: '#115e59', 'stroke-width': '2' });
+      add('path', { d: 'M19 29h26l-2 6H21Z', fill: '#fde68a' });
+      add('circle', { cx: 24, cy: 25, r: 5, fill: '#ffffff' });
+      add('circle', { cx: 32, cy: 22, r: 5, fill: '#fef3c7' });
+      add('circle', { cx: 40, cy: 25, r: 5, fill: '#ffffff' });
+      add('path', { d: 'M24 22l2 3M32 19l2 3M40 22l2 3', stroke: '#0f766e', 'stroke-width': '1.6', 'stroke-linecap': 'round' });
+      add('path', { d: 'M23 14c0-3 2-4 2-6M33 12c0-3 2-4 2-6M43 14c0-3 2-4 2-6', stroke: '#ffffff', 'stroke-width': '2', 'stroke-linecap': 'round', fill: 'none', opacity: '0.85' });
+    } else if (kind === 'japanese') {
+      add('circle', { cx: 32, cy: 34, r: 23, fill: '#fef2f2', opacity: '0.92' });
+      add('rect', { x: 12, y: 39, width: 40, height: 8, rx: 3, fill: '#92400e' });
+      add('rect', { x: 16, y: 41, width: 32, height: 2, fill: '#b45309' });
+      add('path', { d: 'M17 39c0-7 5-11 11-11s11 4 11 11Z', fill: '#ffffff' });
+      add('path', { d: 'M19 34c3-4 14-4 17 0', stroke: '#fb7185', 'stroke-width': '4', 'stroke-linecap': 'round', fill: 'none' });
+      add('rect', { x: 39, y: 30, width: 13, height: 9, rx: 2, fill: '#1c1917' });
+      add('circle', { cx: 45.5, cy: 34.5, r: 2.4, fill: '#f97316' });
+      add('circle', { cx: 45.5, cy: 34.5, r: 1, fill: '#fef3c7' });
+      add('path', { d: 'M13 27l6-3M19 24l-6 3', stroke: '#78350f', 'stroke-width': '2', 'stroke-linecap': 'round' });
+      add('path', { d: 'M51 22l3-2M54 20l-3 2', stroke: '#16a34a', 'stroke-width': '3', 'stroke-linecap': 'round' });
+    } else if (kind === 'noodle') {
+      add('circle', { cx: 32, cy: 34, r: 23, fill: '#fffbeb', opacity: '0.92' });
+      add('path', { d: 'M12 32h40a20 20 0 0 1-40 0Z', fill: '#ea580c' });
+      add('path', { d: 'M15 32c2-8 8-12 17-12s15 4 17 12Z', fill: '#fde68a' });
+      add('path', { d: 'M18 30c5-5 10 4 15-1s10 4 15-1', stroke: '#f59e0b', 'stroke-width': '2.4', 'stroke-linecap': 'round', fill: 'none' });
+      add('circle', { cx: 26, cy: 26, r: 5, fill: '#ffffff' });
+      add('circle', { cx: 26, cy: 26, r: 2.2, fill: '#facc15' });
+      add('path', { d: 'M38 20l10-9M42 22l10-9', stroke: '#78350f', 'stroke-width': '2', 'stroke-linecap': 'round' });
+      add('path', { d: 'M22 14c0-3 2-4 2-6M33 12c0-3 2-4 2-6', stroke: '#ffffff', 'stroke-width': '2', 'stroke-linecap': 'round', fill: 'none', opacity: '0.9' });
+      add('path', { d: 'M20 52h26', stroke: '#fdba74', 'stroke-width': '3', 'stroke-linecap': 'round' });
+    } else if (kind === 'light') {
+      add('circle', { cx: 32, cy: 34, r: 23, fill: '#f0fdf4', opacity: '0.92' });
+      add('path', { d: 'M13 31h38a19 19 0 0 1-38 0Z', fill: '#ffffff' });
+      add('path', { d: 'M13 31a19 19 0 0 0 38 0Z', fill: '#dcfce7' });
+      add('path', { d: 'M18 29c2-7 8-11 14-11s12 4 14 11Z', fill: '#86efac' });
+      add('circle', { cx: 23, cy: 27, r: 4, fill: '#16a34a' });
+      add('circle', { cx: 33, cy: 24, r: 4.5, fill: '#4ade80' });
+      add('circle', { cx: 42, cy: 27, r: 3.6, fill: '#22c55e' });
+      add('circle', { cx: 38, cy: 30, r: 3, fill: '#ef4444' });
+      add('circle', { cx: 28, cy: 31, r: 2.4, fill: '#f59e0b' });
+      add('path', { d: 'M19 36c8 4 18 4 26 0', stroke: '#15803d', 'stroke-width': '2', 'stroke-linecap': 'round', fill: 'none' });
+      add('path', { d: 'M50 15c-5 2-7 6-7 11 5 0 9-3 9-8', fill: '#bbf7d0' });
+    } else if (kind === 'bakery') {
+      add('circle', { cx: 32, cy: 34, r: 23, fill: '#fefce8', opacity: '0.92' });
+      add('path', { d: 'M12 40h40v7H12Z', fill: '#d97706' });
+      add('path', { d: 'M15 40c0-8 5-15 12-18 2 4 1 7-1 10 4-3 8-4 12-2 3 2 5 5 5 10Z', fill: '#f59e0b' });
+      add('path', { d: 'M20 38c1-5 4-9 8-11M27 38c2-4 5-7 9-8M35 38c1-3 3-5 5-6', stroke: '#fde68a', 'stroke-width': '2', 'stroke-linecap': 'round', fill: 'none' });
+      add('path', { d: 'M18 20l2-4M26 17l2-4M34 18l2-4', stroke: '#fcd34d', 'stroke-width': '2', 'stroke-linecap': 'round' });
+      add('circle', { cx: 22, cy: 31, r: 1.6, fill: '#fef3c7' });
+      add('circle', { cx: 31, cy: 28, r: 1.6, fill: '#fef3c7' });
+      add('circle', { cx: 39, cy: 31, r: 1.6, fill: '#fef3c7' });
+    } else if (kind === 'dessert') {
+      add('circle', { cx: 32, cy: 35, r: 23, fill: '#fdf2f8', opacity: '0.92' });
+      add('path', { d: 'M14 43h36v5H14Z', fill: '#be185d' });
+      add('path', { d: 'M18 43V28l14-9 14 9v15Z', fill: '#fbcfe8' });
+      add('path', { d: 'M18 31h28', stroke: '#f9a8d4', 'stroke-width': '3' });
+      add('path', { d: 'M32 19c0-4 3-6 3-9', stroke: '#dc2626', 'stroke-width': '2.4', 'stroke-linecap': 'round', fill: 'none' });
+      add('circle', { cx: 35.5, cy: 10, r: 3, fill: '#ef4444' });
+      add('path', { d: 'M20 34h24M20 38h24', stroke: '#ffffff', 'stroke-width': '2', opacity: '0.85' });
+      add('circle', { cx: 24, cy: 25, r: 1.8, fill: '#ffffff' });
+      add('circle', { cx: 32, cy: 23, r: 1.8, fill: '#ffffff' });
+      add('circle', { cx: 40, cy: 25, r: 1.8, fill: '#ffffff' });
     } else if (kind === 'drink') {
-      add('circle', { cx: 32, cy: 34, r: 20, fill: '#fffbeb', opacity: '0.92' });
-      add('path', { d: 'M22 22h20l-3 28H25Z', fill: '#f59e0b' });
-      add('rect', { x: 20, y: 18, width: 24, height: 5, rx: 2.5, fill: '#ffffff' });
-      add('path', { d: 'M34 18l4-8', stroke: '#c2410c', 'stroke-width': '3', 'stroke-linecap': 'round' });
-      add('circle', { cx: 29, cy: 36, r: 2.5, fill: '#fef3c7' });
-      add('circle', { cx: 35, cy: 42, r: 2.8, fill: '#fef3c7' });
+      add('circle', { cx: 32, cy: 34, r: 23, fill: '#fffbeb', opacity: '0.92' });
+      add('path', { d: 'M21 22h22l-3 28H24Z', fill: '#f59e0b' });
+      add('path', { d: 'M24 30h16l-2 18H26Z', fill: '#fbbf24', opacity: '0.75' });
+      add('rect', { x: 19, y: 17, width: 26, height: 6, rx: 3, fill: '#ffffff' });
+      add('path', { d: 'M34 17l5-10', stroke: '#c2410c', 'stroke-width': '3', 'stroke-linecap': 'round' });
+      add('path', { d: 'M28 46c3 2 6 2 9 0', stroke: '#fef3c7', 'stroke-width': '2.4', 'stroke-linecap': 'round', fill: 'none' });
+      add('circle', { cx: 28, cy: 35, r: 2.4, fill: '#fef3c7' });
+      add('circle', { cx: 35, cy: 40, r: 2.6, fill: '#fef3c7' });
+      add('circle', { cx: 31, cy: 44, r: 2, fill: '#fef3c7' });
+      add('circle', { cx: 43, cy: 26, r: 5, fill: '#fde047' });
+      add('path', { d: 'M43 21v10M38 26h10', stroke: '#facc15', 'stroke-width': '1.6' });
+    } else if (kind === 'hot') {
+      add('circle', { cx: 32, cy: 35, r: 23, fill: '#fff7ed', opacity: '0.92' });
+      add('path', { d: 'M14 33h36a18 18 0 0 1-36 0Z', fill: '#ea580c' });
+      add('path', { d: 'M18 33c1-7 6-11 14-11s13 4 14 11Z', fill: '#fdba74' });
+      add('path', { d: 'M32 12c4 5 7 8 7 12a7 7 0 0 1-14 0c0-4 3-6 7-12Z', fill: '#dc2626' });
+      add('path', { d: 'M32 19c2 3 4 4 4 7a4 4 0 0 1-8 0c0-3 2-4 4-7Z', fill: '#fde047' });
+      add('path', { d: 'M20 22l2-3M44 22l-2-3', stroke: '#ffffff', 'stroke-width': '2.2', 'stroke-linecap': 'round' });
+      add('circle', { cx: 25, cy: 29, r: 2, fill: '#ffffff' });
+      add('circle', { cx: 39, cy: 29, r: 2, fill: '#ffffff' });
     } else {
-      add('circle', { cx: 32, cy: 34, r: 20, fill: '#fff7ed', opacity: '0.92' });
-      add('rect', { x: 14, y: 22, width: 36, height: 26, rx: 6, fill: '#ea580c' });
-      add('rect', { x: 18, y: 26, width: 13, height: 18, rx: 3, fill: '#ffffff' });
-      add('rect', { x: 33, y: 26, width: 13, height: 8, rx: 3, fill: '#fed7aa' });
-      add('rect', { x: 33, y: 36, width: 13, height: 8, rx: 3, fill: '#fde68a' });
+      add('circle', { cx: 32, cy: 34, r: 23, fill: '#fff7ed', opacity: '0.92' });
+      add('rect', { x: 13, y: 22, width: 38, height: 27, rx: 7, fill: '#ea580c' });
+      add('rect', { x: 17, y: 26, width: 14, height: 19, rx: 4, fill: '#ffffff' });
+      add('rect', { x: 34, y: 26, width: 13, height: 8, rx: 3, fill: '#fed7aa' });
+      add('rect', { x: 34, y: 37, width: 13, height: 8, rx: 3, fill: '#fde68a' });
+      add('path', { d: 'M24 15c0-3 2-4 2-7M32 13c0-3 2-4 2-7', stroke: '#ffffff', 'stroke-width': '2', 'stroke-linecap': 'round', fill: 'none' });
     }
     return svg;
   }
@@ -1140,10 +1360,10 @@
 
   function orderProgressTimeline(status) {
     var steps = [
-      {key: 'pending_accept', label: '1. 待接单'},
-      {key: 'accepted', label: '2. 已接单'},
-      {key: 'delivering', label: '3. 配送中'},
-      {key: 'completed', label: '4. 已完成'}
+      {key: 'pending_accept', label: '1. 待接单', icon: 'orders'},
+      {key: 'accepted', label: '2. 已接单', icon: 'check'},
+      {key: 'delivering', label: '3. 配送中', icon: 'truck'},
+      {key: 'completed', label: '4. 已完成', icon: 'flag'}
     ];
     var indexMap = {
       pending_pay: -1,
@@ -1166,7 +1386,8 @@
         li.classList.add('is-current');
         li.setAttribute('aria-current', 'step');
       }
-      li.textContent = step.label;
+      li.appendChild(icon(step.icon, 16));
+      li.appendChild(el('span', '', step.label));
       nav.appendChild(li);
     });
     return nav;
@@ -1341,12 +1562,15 @@
       });
       var kpiGrid = el('div', 'kpi-grid');
       [
-        {label: '待接单', value: String(grouped.pending_accept.length), cls: 'kpi-card__value--accent'},
-        {label: '制作 / 配送中', value: String(grouped.accepted.length + grouped.delivering.length), cls: ''},
-        {label: '已完成', value: String(grouped.completed.length), cls: ''},
-        {label: '完成总额', value: '¥' + formatMoney(revenueCents), cls: 'kpi-card__value--price'}
+        {label: '待接单', value: String(grouped.pending_accept.length), cls: 'kpi-card__value--accent', icon: 'clock'},
+        {label: '制作 / 配送中', value: String(grouped.accepted.length + grouped.delivering.length), cls: '', icon: 'truck'},
+        {label: '已完成', value: String(grouped.completed.length), cls: '', icon: 'check'},
+        {label: '完成总额', value: '¥' + formatMoney(revenueCents), cls: 'kpi-card__value--price', icon: 'flame'}
       ].forEach(function (item) {
         var box = el('div', 'kpi-card');
+        var kpiIcon = icon(item.icon, 20);
+        kpiIcon.setAttribute('class', 'icon kpi-card__icon');
+        box.appendChild(kpiIcon);
         box.appendChild(el('span', 'kpi-card__label', item.label));
         box.appendChild(el('span', ('kpi-card__value ' + item.cls).trim(), item.value));
         kpiGrid.appendChild(box);
@@ -1581,8 +1805,205 @@
 
   /* ---------------------------- 管理员 ------------------------------ */
 
+  function openAddMerchantDialog() {
+    closeDialog(true);
+    var overlay = $('#modal-root');
+    if (!overlay) {
+      return;
+    }
+    clear(overlay);
+    overlay.hidden = false;
+    dialogState.lastFocus = document.activeElement;
+
+    var dialog = el('div', 'dialog');
+    dialog.setAttribute('role', 'dialog');
+    dialog.setAttribute('aria-modal', 'true');
+    dialog.setAttribute('aria-labelledby', 'dialog-title');
+    var title = el('h2', 'dialog__title', '添加店铺');
+    title.id = 'dialog-title';
+    dialog.appendChild(title);
+
+    var form = el('div', 'form');
+
+    function addField(id, name, labelText, type) {
+      var wrap = el('div', 'field');
+      var lab = el('label', 'field__label', labelText);
+      lab.setAttribute('for', id);
+      var input = el('input', 'field__input');
+      input.id = id;
+      input.name = name;
+      input.type = type || 'text';
+      var err = el('p', 'field__error');
+      err.id = id + '-error';
+      err.hidden = true;
+      input.setAttribute('aria-describedby', id + '-error');
+      wrap.appendChild(lab);
+      wrap.appendChild(input);
+      wrap.appendChild(err);
+      form.appendChild(wrap);
+      return {input: input, error: err};
+    }
+
+    function addSelect(id, name, labelText, options, defaultValue) {
+      var wrap = el('div', 'field');
+      var lab = el('label', 'field__label', labelText);
+      lab.setAttribute('for', id);
+      var select = el('select', 'field__input');
+      select.id = id;
+      select.name = name;
+      options.forEach(function (opt) {
+        var option = el('option', '', opt.label);
+        option.value = opt.value;
+        if (opt.value === defaultValue) {
+          option.selected = true;
+        }
+        select.appendChild(option);
+      });
+      var err = el('p', 'field__error');
+      err.id = id + '-error';
+      err.hidden = true;
+      select.setAttribute('aria-describedby', id + '-error');
+      wrap.appendChild(lab);
+      wrap.appendChild(select);
+      wrap.appendChild(err);
+      form.appendChild(wrap);
+      return {input: select, error: err};
+    }
+
+    var storeName = addField('merchant-store-name', 'store_name', '店铺名称', 'text');
+    storeName.input.required = true;
+    var description = addField('merchant-description', 'description', '店铺描述（选填）', 'text');
+    var username = addField('merchant-username', 'username', '登录账号', 'text');
+    username.input.required = true;
+    var password = addField('merchant-password', 'password', '登录密码（至少 6 位）', 'password');
+    password.input.required = true;
+    var businessStatus = addSelect('merchant-business-status', 'business_status', '营业状态', [
+      {value: 'open', label: '营业中（open）'},
+      {value: 'closed', label: '已打烊（closed）'}
+    ], 'open');
+    var reviewStatus = addSelect('merchant-review-status', 'review_status', '审核状态', [
+      {value: 'approved', label: '直接通过（approved）'},
+      {value: 'pending', label: '待审核（pending）'}
+    ], 'approved');
+
+    var formError = el('p', 'field__error');
+    formError.id = 'merchant-form-error';
+    formError.setAttribute('role', 'alert');
+    formError.hidden = true;
+    form.appendChild(formError);
+
+    function setError(fieldObj, message) {
+      if (message) {
+        fieldObj.error.textContent = message;
+        fieldObj.error.hidden = false;
+        fieldObj.input.classList.add('field__input--invalid');
+        fieldObj.input.setAttribute('aria-invalid', 'true');
+      } else {
+        fieldObj.error.textContent = '';
+        fieldObj.error.hidden = true;
+        fieldObj.input.classList.remove('field__input--invalid');
+        fieldObj.input.removeAttribute('aria-invalid');
+      }
+    }
+
+    function validate() {
+      setError(storeName, '');
+      setError(username, '');
+      setError(password, '');
+      formError.hidden = true;
+      formError.textContent = '';
+      if (!storeName.input.value.trim()) {
+        setError(storeName, '请输入店铺名称');
+        storeName.input.focus();
+        return false;
+      }
+      if (!username.input.value.trim()) {
+        setError(username, '请输入登录账号');
+        username.input.focus();
+        return false;
+      }
+      if (password.input.value.length < 6) {
+        setError(password, '密码至少 6 位');
+        password.input.focus();
+        return false;
+      }
+      return true;
+    }
+
+    var actions = el('div', 'dialog__actions');
+    actions.appendChild(button('取消', 'btn--secondary', function () {
+      closeDialog();
+    }));
+    var confirmBtn = button('确认添加', 'btn--primary', function () {
+      if (!validate()) {
+        return;
+      }
+      var payload = {
+        store_name: storeName.input.value.trim(),
+        description: description.input.value.trim(),
+        username: username.input.value.trim(),
+        password: password.input.value,
+        business_status: businessStatus.input.value,
+        review_status: reviewStatus.input.value
+      };
+      confirmBtn.disabled = true;
+      apiPost('/admin/merchants', payload).then(function () {
+        closeDialog();
+        showToast('店铺已添加', 'info');
+        render();
+      }).catch(function (error) {
+        confirmBtn.disabled = false;
+        if (error && error.status === 409) {
+          setError(username, '该登录账号已存在，请更换');
+          username.input.focus();
+          return;
+        }
+        var message = (error && error.message) || '添加店铺失败，请稍后重试';
+        formError.textContent = message;
+        formError.hidden = false;
+        showToast(message, 'error');
+      });
+    });
+    actions.appendChild(confirmBtn);
+    dialog.appendChild(form);
+    dialog.appendChild(actions);
+    overlay.appendChild(dialog);
+
+    overlay.onkeydown = function (event) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeDialog();
+        return;
+      }
+      if (event.key === 'Tab') {
+        var focusables = $all('button, input, select, textarea, [href]', dialog);
+        if (!focusables.length) {
+          return;
+        }
+        var first = focusables[0];
+        var last = focusables[focusables.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    overlay.onclick = function (event) {
+      if (event.target === overlay) {
+        closeDialog();
+      }
+    };
+    storeName.input.focus();
+  }
+
   function renderAdminMerchants(main) {
-    main.appendChild(el('h1', 'page__title', '商家审核与启停'));
+    var headRow = el('div', 'row-between');
+    headRow.appendChild(el('h1', 'page__title', '商家审核与启停'));
+    headRow.appendChild(button('+ 添加店铺', 'btn--primary', openAddMerchantDialog));
+    main.appendChild(headRow);
     var wrap = el('div', 'stack');
     wrap.id = 'admin-merchant-list';
     wrap.appendChild(el('p', 'loading-text', '正在加载商家…'));
@@ -1599,11 +2020,14 @@
       var enabledCount = merchants.filter(function (m) { return Boolean(m.enabled); }).length;
       var kpiGrid = el('div', 'kpi-grid');
       [
-        {label: '商家总数', value: String(merchants.length), cls: ''},
-        {label: '待审核', value: String(pendingCount), cls: 'kpi-card__value--accent'},
-        {label: '已启用门店', value: String(enabledCount), cls: ''}
+        {label: '商家总数', value: String(merchants.length), cls: '', icon: 'store'},
+        {label: '待审核', value: String(pendingCount), cls: 'kpi-card__value--accent', icon: 'clock'},
+        {label: '已启用门店', value: String(enabledCount), cls: '', icon: 'check'}
       ].forEach(function (item) {
         var box = el('div', 'kpi-card');
+        var kpiIcon = icon(item.icon, 20);
+        kpiIcon.setAttribute('class', 'icon kpi-card__icon');
+        box.appendChild(kpiIcon);
         box.appendChild(el('span', 'kpi-card__label', item.label));
         box.appendChild(el('span', ('kpi-card__value ' + item.cls).trim(), item.value));
         kpiGrid.appendChild(box);
@@ -1874,6 +2298,9 @@
     escapeHtml: escapeHtml,
     clampQuantity: clampQuantity,
     orderStatusLabel: orderStatusLabel,
+    icon: icon,
+    detectFoodTheme: detectFoodTheme,
+    buildCoverSvg: buildCoverSvg,
     renderOrderDetailPage: renderOrderDetailPage,
     QTY_LIMIT_MESSAGE: QTY_LIMIT_MESSAGE,
     MAX_QUANTITY: MAX_QUANTITY
