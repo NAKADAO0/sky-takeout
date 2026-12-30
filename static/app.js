@@ -2561,7 +2561,7 @@
       });
       actions.appendChild(receipt);
     }
-    if ((order.status === 'completed' || order.status === 'cancelled') && items.length) {
+    if (order.status === 'completed' && items.length) {
       var again = button('再来一单', 'btn--primary', function () {
         if (!requireLogin()) { return; }
         again.disabled = true;
