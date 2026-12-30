@@ -9,7 +9,7 @@
 
 鉴权约定：
     - 通过 app.routers.auth.get_identity 解析 Token（401）；
-    - 通过 app.auth.require_merchant 实时查库校验 role/停用/审核状态（403，AUTH-05）；
+    - 通过 app.auth.require_merchant 实时查库校验商家角色及账号、店铺启用状态（403，AUTH-05），审核状态影响顾客侧可见性；
     - 所有业务数据查询均以本店 merchant_id 过滤，跨店访问返回 403 并写 audit_logs。
 """
 
@@ -457,6 +457,13 @@ def delete_dish(dish_id: int, request: Request) -> dict[str, Any]:
             if int(target["store_id"]) != merchant_id:
                 denied = True
                 raise _error(403, "FORBIDDEN", "无权操作其他商家的菜品")
+            referenced = tx.execute(
+                """SELECT 1 WHERE EXISTS (SELECT 1 FROM cart_items WHERE dish_id = ?)
+                   OR EXISTS (SELECT 1 FROM order_items WHERE dish_id = ?)""",
+                (dish_pk, dish_pk),
+            ).fetchone()
+            if referenced is not None:
+                raise _error(409, "CONFLICT", "该菜品已被购物车或历史订单引用，请改为下架")
             cursor = tx.execute(
                 "DELETE FROM dishes WHERE id = ? AND store_id = ?", (dish_pk, merchant_id)
             )
