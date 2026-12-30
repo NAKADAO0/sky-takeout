@@ -3,8 +3,8 @@
 路由命名空间：/api/v1/stores* 与 /api/v1/categories，均为公开接口（无需鉴权）。
 过滤口径严格遵循 CUST-01 / CUST-02：
     * 店铺：review_status='approved' 且 enabled=1
-    * 菜品：on_sale=1
-    * 分类：enabled=1
+    * 菜品：on_sale=1 且所属分类启用
+    * 分类：status='enabled' 且 enabled=1
 
 数据访问统一走 app.db.get_connection()，全部 SQL 参数化占位符。
 """
@@ -29,21 +29,39 @@ def _db_module() -> Any:
 def _fetch_stores(
     conn: sqlite3.Connection, keyword: str | None
 ) -> list[dict[str, Any]]:
-    """查询已过审且启用的店铺，按名称过滤。"""
-    if keyword:
-        rows = conn.execute(
-            "SELECT m.id, m.store_name, m.description, m.business_status, m.review_status, m.enabled "
-            "FROM merchants m WHERE m.review_status = 'approved' AND m.enabled = 1 "
-            "AND instr(m.store_name, ?) > 0 ORDER BY m.id",
-            (keyword,),
-        ).fetchall()
-    else:
-        rows = conn.execute(
-            "SELECT id, store_name, description, business_status, review_status, enabled "
-            "FROM merchants WHERE review_status = 'approved' AND enabled = 1 ORDER BY id",
-            (),
-        ).fetchall()
-    return [dict(row) for row in rows]
+    """按店名筛选可见店铺，分别聚合已完成订单和在售菜名。"""
+    rows = conn.execute(
+        """SELECT m.id, m.store_name, m.description, m.business_status,
+                  m.review_status, m.enabled, COALESCE(s.sales_count, 0) AS sales_count,
+                  menu.name AS dish_name
+           FROM merchants m
+           LEFT JOIN (
+               SELECT store_id, COUNT(*) AS sales_count
+               FROM orders WHERE status = 'completed'
+               GROUP BY store_id
+           ) s ON s.store_id = m.id
+           LEFT JOIN (
+               SELECT d.store_id, d.name, MIN(d.id) AS first_id
+               FROM dishes d JOIN categories c ON c.id = d.category_id
+               WHERE d.on_sale = 1 AND c.status = 'enabled' AND c.enabled = 1
+               GROUP BY d.store_id, d.name
+           ) menu ON menu.store_id = m.id
+           WHERE m.review_status = 'approved' AND m.enabled = 1
+             AND instr(m.store_name, ?) > 0
+           ORDER BY m.id, menu.first_id""",
+        (keyword or "",),
+    )
+    stores: dict[int, dict[str, Any]] = {}
+    for row in rows:
+        store_id = int(row["id"])
+        if store_id not in stores:
+            store = dict(row)
+            del store["dish_name"]
+            store["dish_names"] = []
+            stores[store_id] = store
+        if row["dish_name"] is not None:
+            stores[store_id]["dish_names"].append(row["dish_name"])
+    return list(stores.values())
 
 
 def _fetch_store_detail(conn: sqlite3.Connection, store_id: int) -> dict[str, Any] | None:
@@ -63,6 +81,7 @@ def _fetch_menu(conn: sqlite3.Connection, store_id: int) -> list[dict[str, Any]]
         "c.name AS category_name "
         "FROM dishes d JOIN categories c ON c.id = d.category_id "
         "WHERE d.store_id = ? AND d.on_sale = 1 "
+        "AND c.status = 'enabled' AND c.enabled = 1 "
         "ORDER BY c.sort, c.id, d.id",
         (store_id,),
     ).fetchall()
@@ -73,7 +92,7 @@ def _fetch_categories(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     """查询启用中的全局分类，按 sort 升序、id 升序。"""
     rows = conn.execute(
         "SELECT id, name, sort, status, enabled FROM categories "
-        "WHERE enabled = 1 ORDER BY sort, id",
+        "WHERE status = 'enabled' AND enabled = 1 ORDER BY sort, id",
         (),
     ).fetchall()
     return [dict(row) for row in rows]
