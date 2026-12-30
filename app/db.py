@@ -27,6 +27,7 @@ _INIT_LOCK = threading.RLock()
 PBKDF2_ITERATIONS = 240000
 BUSY_TIMEOUT_MS = 5000
 PAY_EXPIRE_MINUTES = 15
+_DISH_SEED_VERSION = "dishes_v1_2"
 
 TABLE_NAMES: tuple[str, ...] = (
     "users",
@@ -120,96 +121,36 @@ _SEED_CATEGORIES: tuple[tuple[str, int], ...] = (
     ("甜品", 100),
 )
 
-# 种子商家：判定键为关联 users.username。
-_SEED_MERCHANTS: tuple[dict[str, object], ...] = (
+# 保留原始账号和门店顺序，初始化口令仅在创建账号时读取。
+_SEED_MERCHANTS: tuple[dict[str, object], ...] = tuple(
     {
-        "username": "merchant1",
-        "password": "merchant123",
-        "store_name": "川味人家川菜馆",
-        "description": "地道川菜，麻辣鲜香",
-        "review_status": "approved",
+        "username": username,
+        "store_name": store_name,
+        "description": description,
+        "review_status": review_status,
         "business_status": "open",
         "enabled": 1,
-    },
-    {
-        "username": "merchant2",
-        "password": "merchant123",
-        "store_name": "粤鲜小馆",
-        "description": "广式小炒，清淡鲜美",
-        "review_status": "approved",
-        "business_status": "open",
-        "enabled": 1,
-    },
-    {
-        "username": "merchant3",
-        "password": "merchant123",
-        "store_name": "待审小铺",
-        "description": "入驻审核演示店铺",
-        "review_status": "pending",
-        "business_status": "open",
-        "enabled": 1,
-    },
-    {
-        "username": "merchant4",
-        "password": "merchant123",
-        "store_name": "湘辣小馆",
-        "description": "现炒湘菜，剁椒鲜辣下饭",
-        "review_status": "approved",
-        "business_status": "open",
-        "enabled": 1,
-    },
-    {
-        "username": "merchant5",
-        "password": "merchant123",
-        "store_name": "樱花定食屋",
-        "description": "日式简餐，照烧豚骨现做",
-        "review_status": "approved",
-        "business_status": "open",
-        "enabled": 1,
-    },
-    {
-        "username": "merchant6",
-        "password": "merchant123",
-        "store_name": "橙光茶饮铺",
-        "description": "鲜果茶饮，清甜现摇不腻",
-        "review_status": "approved",
-        "business_status": "open",
-        "enabled": 1,
-    },
-    {
-        "username": "merchant7",
-        "password": "merchant123",
-        "store_name": "老街手工面",
-        "description": "手擀鲜面，醇厚老汤慢熬",
-        "review_status": "approved",
-        "business_status": "open",
-        "enabled": 1,
-    },
-    {
-        "username": "merchant8",
-        "password": "merchant123",
-        "store_name": "青禾轻食社",
-        "description": "低卡沙拉，均衡高蛋白餐",
-        "review_status": "approved",
-        "business_status": "open",
-        "enabled": 1,
-    },
-    {
-        "username": "merchant9",
-        "password": "merchant123",
-        "store_name": "麦香烘焙坊",
-        "description": "当日现烤，酥香面包甜点",
-        "review_status": "approved",
-        "business_status": "open",
-        "enabled": 1,
-    },
+    }
+    for username, store_name, description, review_status in (
+        ("merchant1", "川味人家川菜馆", "地道川菜，麻辣鲜香", "approved"),
+        ("merchant2", "粤鲜小馆", "广式小炒，清淡鲜美", "approved"),
+        ("merchant3", "待审小铺", "入驻审核演示店铺", "pending"),
+        ("merchant4", "湘辣小馆", "现炒湘菜，剁椒鲜辣下饭", "approved"),
+        ("merchant5", "樱花定食屋", "日式简餐，照烧豚骨现做", "approved"),
+        ("merchant6", "橙光茶饮铺", "鲜果茶饮，清甜现摇不腻", "approved"),
+        ("merchant7", "老街手工面", "手擀鲜面，醇厚老汤慢熬", "approved"),
+        ("merchant8", "青禾轻食社", "低卡沙拉，均衡高蛋白餐", "approved"),
+        ("merchant9", "麦香烘焙坊", "当日现烤，酥香面包甜点", "approved"),
+    )
 )
-
-_SEED_ADMIN: dict[str, object] = {"username": "admin", "password": "admin123"}
-_SEED_CUSTOMERS: tuple[dict[str, object], ...] = (
-    {"username": "customer1", "password": "customer123"},
-    {"username": "customer2", "password": "customer123"},
-)
+_SEED_ADMIN = {"username": "admin"}
+_SEED_CUSTOMERS = ({"username": "customer1"}, {"username": "customer2"})
+_SEED_STORES = {str(item["username"]): item for item in _SEED_MERCHANTS}
+_SEED_ROLES = {
+    _SEED_ADMIN["username"]: "admin",
+    **{item["username"]: "customer" for item in _SEED_CUSTOMERS},
+    **{username: "merchant" for username in _SEED_STORES},
+}
 
 # 种子菜品：判定键 (store_id, name, spec)，价格以整型「分」计。
 _SEED_DISHES: tuple[dict[str, object], ...] = (
@@ -417,31 +358,37 @@ def get_connection(db_path: str | os.PathLike[str] | None = None) -> sqlite3.Con
         with _INIT_LOCK:
             conn.execute("PRAGMA journal_mode = WAL")
             rows = conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
-            missing_tables = not set(TABLE_NAMES).issubset({row["name"] for row in rows})
-            if missing_tables:
+            tables = {row["name"] for row in rows}
+            if (
+                not set(TABLE_NAMES).issubset(tables)
+                or "wp3_seed_state" not in tables
+                or conn.execute(
+                    "SELECT 1 FROM wp3_seed_state WHERE name = ?", (_DISH_SEED_VERSION,)
+                ).fetchone() is None
+                or _seed_owners(conn).keys() != _SEED_ROLES.keys()
+            ):
                 init_db(conn)
             else:
                 init_schema(conn)
-                seed_users = [str(_SEED_ADMIN["username"])]
-                seed_users.extend(str(item["username"]) for item in _SEED_CUSTOMERS)
-                seed_users.extend(str(item["username"]) for item in _SEED_MERCHANTS)
-                users = {
-                    row["username"] for row in conn.execute("SELECT username FROM users")
-                }
-                merchants = {
-                    row["username"]
-                    for row in conn.execute(
-                        "SELECT u.username FROM users u JOIN merchants m ON m.user_id = u.id"
-                    )
-                }
-                if not set(seed_users).issubset(users) or not {
-                    str(item["username"]) for item in _SEED_MERCHANTS
-                }.issubset(merchants):
-                    init_db(conn)
         return conn
     except BaseException:
         conn.close()
         raise
+
+
+def _preserve_sequence(conn: sqlite3.Connection, source: str, target: str) -> None:
+    """复制完成后保留两表的最大自增计数，随迁移表改名生效。"""
+    sequence = conn.execute(
+        "SELECT COALESCE(MAX(seq), 0) FROM sqlite_sequence WHERE name IN (?, ?)",
+        (source, target),
+    ).fetchone()[0]
+    cursor = conn.execute(
+        "UPDATE sqlite_sequence SET seq = ? WHERE name = ?", (sequence, target)
+    )
+    if cursor.rowcount == 0:
+        conn.execute(
+            "INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)", (target, sequence)
+        )
 
 
 def init_schema(conn: sqlite3.Connection) -> None:
@@ -475,6 +422,7 @@ def init_schema(conn: sqlite3.Connection) -> None:
                 "(id, user_id, store_id, dish_id, spec, quantity, created_at) "
                 "SELECT id, user_id, store_id, dish_id, spec, quantity, created_at FROM cart_items"
             )
+            _preserve_sequence(conn, "cart_items", "wp3_cart_items_migration")
             conn.execute("DROP TABLE cart_items")
             conn.execute("ALTER TABLE wp3_cart_items_migration RENAME TO cart_items")
             conn.execute(
@@ -494,7 +442,8 @@ def init_schema(conn: sqlite3.Connection) -> None:
         else:
             conn.execute(
                 "UPDATE categories SET status = 'disabled', enabled = 0 "
-                "WHERE status != 'enabled' OR enabled = 0"
+                "WHERE (status != 'enabled' OR enabled = 0) "
+                "AND (status != 'disabled' OR enabled != 0)"
             )
         conn.execute(
             "CREATE TRIGGER wp3_categories_enabled_insert "
@@ -530,6 +479,7 @@ def init_schema(conn: sqlite3.Connection) -> None:
                 "SELECT id, order_id, user_id, amount, 'LEGACY-' || id, "
                 "idempotency_key, result, status, created_at, updated_at FROM payments"
             )
+            _preserve_sequence(conn, "payments", "wp3_payments_migration")
             conn.execute("DROP TABLE payments")
             conn.execute("ALTER TABLE wp3_payments_migration RENAME TO payments")
             conn.execute(
@@ -582,27 +532,126 @@ def _seed_category_ids(conn: sqlite3.Connection) -> dict[str, int]:
     return mapping
 
 
-def _seed_user(conn: sqlite3.Connection, username: str, password: str, role: str) -> int:
-    row = conn.execute("SELECT id FROM users WHERE username = ?", (username,)).fetchone()
-    if row is not None:
-        return int(row["id"])
-    password_hash, salt = hash_password(password)
+def _demo_seed_mode(*, use_default: bool = False) -> bool:
+    """生产环境禁用演示后缀，仅自动化测试允许使用默认登录约定。"""
+    environment = os.environ.get("APP_ENV", "").strip().lower()
+    if environment in {"prod", "production"}:
+        return False
+    if environment == "demo" or os.environ.get("STUDIO_PREVIEW_MODE") == "1":
+        return not use_default
+    return environment in {"test", "testing"} or (
+        not environment and bool(os.environ.get("PYTEST_CURRENT_TEST"))
+    )
+
+
+def _seed_password(username: str, role: str) -> str:
+    """首次创建优先使用逐账号配置，普通环境缺省生成独立随机口令。"""
+    key = f"APP_SEED_{username.upper()}_PASSWORD"
+    configured = os.environ.get(key)
+    if configured is None:
+        suffix = os.environ.get("APP_DEMO_PASSWORD_SUFFIX", "")
+        use_default = not suffix.strip()
+        if not _demo_seed_mode(use_default=use_default):
+            return secrets.token_urlsafe(24)
+        if use_default:
+            # 仅冻结自动化测试沿用原有登录约定。
+            suffix = "123"
+        configured = role + suffix
+    if len(configured.strip()) < 6:
+        raise ValueError(f"{key} 初始化口令至少需要 6 位")
+    return configured
+
+
+def _seed_owners(conn: sqlite3.Connection) -> dict[str, int]:
+    """读取已核实的账号与门店绑定，非商家对应门店号 0。"""
+    # 沿用单列状态表，以 owner:<逻辑账号>:<门店号>=<用户号> 保存稳定归属。
+    rows = conn.execute(
+        "SELECT s.name, u.id, u.role, COALESCE(m.id, 0) "
+        "FROM wp3_seed_state s "
+        "JOIN users u ON u.id = CAST(substr(s.name, instr(s.name, '=') + 1) AS INTEGER) "
+        "LEFT JOIN merchants m ON m.user_id = u.id "
+        "WHERE s.name GLOB 'owner:*:*=*'"
+    )
+    owners: dict[str, int] = {}
+    for marker, user_id, role, store_id in rows:
+        _, username, binding = marker.split(":", 2)
+        if (
+            role == _SEED_ROLES.get(username)
+            and (role == "merchant") == (store_id != 0)
+            and binding == f"{store_id}={user_id}"
+        ):
+            owners[username] = int(store_id)
+    return owners
+
+
+def _seed_user(
+    conn: sqlite3.Connection, username: str, initialized: bool, *, create: bool = True
+) -> tuple[int, int]:
+    """核对旧账号角色及门店归属。只读模式未命中时返回 (0, 0)。"""
+    role = _SEED_ROLES[username]
+    spec = _SEED_STORES.get(username)
+    row = conn.execute(
+        "SELECT u.id, u.role, m.id AS store_id, m.store_name, m.description "
+        "FROM users u LEFT JOIN merchants m ON m.user_id = u.id "
+        "WHERE u.username = ?",
+        (username,),
+    ).fetchone()
+    if row is not None and row["role"] == role:
+        if spec is None and row["store_id"] is None:
+            return int(row["id"]), 0
+        if spec is not None and row["store_id"] is not None:
+            store_id = int(row["store_id"])
+            actions = {
+                record[0] for record in conn.execute(
+                    "SELECT DISTINCT action FROM audit_logs "
+                    "WHERE target_type = 'merchant' AND target_id = ? AND result = 'success' "
+                    "AND (action = 'merchant.create' OR "
+                    "(action = 'merchant.store.update' AND actor_user_id = ? AND actor_role = 'merchant'))",
+                    (str(store_id), row["id"]),
+                )
+            }
+            original_slot = username == f"merchant{store_id}"
+            same_description = row["description"] == spec["description"]
+            updated_by_owner = "merchant.store.update" in actions
+            if original_slot:
+                known_store = store_id in (1, 2, 3) or (
+                    initialized and (same_description or updated_by_owner)
+                )
+            else:
+                known_store = initialized and updated_by_owner
+            if "merchant.create" not in actions and (
+                row["store_name"] == spec["store_name"] or known_store
+            ):
+                return int(row["id"]), store_id
+
+    if not create:
+        return 0, 0
+
+    login = username
+    suffix = 0
+    while row is not None:
+        suffix += 1
+        login = f"{username}_seed_{suffix}"
+        row = conn.execute("SELECT 1 FROM users WHERE username = ?", (login,)).fetchone()
+    password_hash, salt = hash_password(_seed_password(username, role))
     created_at = now_iso()
     cur = conn.execute(
         "INSERT INTO users (username, password_hash, salt, role, enabled, created_at, updated_at) "
         "VALUES (?, ?, ?, ?, 1, ?, ?)",
-        (username, password_hash, salt, role, created_at, created_at),
+        (login, password_hash, salt, role, created_at, created_at),
     )
-    return int(cur.lastrowid)
+    return int(cur.lastrowid), 0
 
 
-def _seed_merchants(conn: sqlite3.Connection) -> dict[str, int]:
-    mapping: dict[str, int] = {}
-    for spec in _SEED_MERCHANTS:
-        username = str(spec["username"])
-        user_id = _seed_user(conn, username, str(spec["password"]), "merchant")
-        row = conn.execute("SELECT id FROM merchants WHERE user_id = ?", (user_id,)).fetchone()
-        if row is None:
+def _seed_merchants(conn: sqlite3.Connection, *, initialized: bool = False) -> dict[str, int]:
+    """按原顺序初始化管理员、顾客及商家，持久登记已验证的归属。"""
+    owners = _seed_owners(conn)
+    for username in _SEED_ROLES:
+        if username in owners:
+            continue
+        user_id, store_id = _seed_user(conn, username, initialized)
+        spec = _SEED_STORES.get(username)
+        if spec is not None and not store_id:
             created_at = now_iso()
             cur = conn.execute(
                 "INSERT INTO merchants (user_id, store_name, description, review_status, reject_reason, "
@@ -618,44 +667,257 @@ def _seed_merchants(conn: sqlite3.Connection) -> dict[str, int]:
                     created_at,
                 ),
             )
-            mapping[username] = int(cur.lastrowid)
+            store_id = int(cur.lastrowid)
+        conn.execute(
+            "DELETE FROM wp3_seed_state WHERE name GLOB ?", (f"owner:{username}:*",)
+        )
+        conn.execute(
+            "INSERT INTO wp3_seed_state (name) VALUES (?)",
+            (f"owner:{username}:{store_id}={user_id}",),
+        )
+        owners[username] = store_id
+    return {username: owners[username] for username in _SEED_STORES}
+
+
+def _pending_dish_seeds(conn: sqlite3.Connection) -> tuple[dict[str, object], ...] | None:
+    """在补建门店前识别旧库。空批次仅登记版本，None 表示已完成迁移。"""
+    flags = {row[0] for row in conn.execute("SELECT name FROM wp3_seed_state")}
+    if _DISH_SEED_VERSION in flags:
+        return None
+
+    # 首批菜品可能已被商家改名、换规格或删除，升级只追加 V1.2 的增量。
+    original = {
+        "merchant1": {"宫保鸡丁", "麻婆豆腐", "酸梅汤"},
+        "merchant2": {"白切鸡", "豉汁排骨", "冻柠茶"},
+        "merchant3": {"招牌炒饭"},
+    }
+    sequence, last_id = conn.execute(
+        "SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'dishes'), 0), "
+        "COALESCE(MAX(id), 0) FROM dishes"
+    ).fetchone()
+    high_water = max(int(sequence), int(last_id))
+    if "dishes" not in flags and high_water == 0:
+        return _SEED_DISHES
+
+    legacy = tuple(
+        dish for dish in _SEED_DISHES
+        if dish["name"] in original.get(str(dish["store"]), ())
+    )
+    additions = tuple(dish for dish in _SEED_DISHES if dish not in legacy)
+    batch_size = len(_SEED_DISHES)
+
+    # 商家自行增删菜品也会抬高历史编号，补店前先核实扩展店归属。
+    # 已有绑定兼容隔离账号，旧库复用原账号校验且不创建任何记录。
+    store_ids = _seed_owners(conn)
+    for username in _SEED_STORES:
+        if username not in store_ids:
+            _, store_ids[username] = _seed_user(conn, username, initialized=True, create=False)
+
+    # 批量读取留存菜品和成功审计，保留自建菜的门店归属以核对历史判重。
+    owners: dict[int, int] = {}
+    present: dict[tuple[int, str, str], set[int]] = {}
+    for dish_id, store_id, name, spec in conn.execute(
+        "SELECT id, store_id, name, spec FROM dishes"
+    ):
+        owners[dish_id] = store_id
+        present.setdefault((store_id, name, spec), set()).add(dish_id)
+
+    created: dict[int, int | None] = {}
+    changed: dict[int, set[int]] = {}
+    for action, dish_id, store_id in conn.execute(
+        "SELECT DISTINCT a.action, CAST(a.target_id AS INTEGER), m.id "
+        "FROM audit_logs a LEFT JOIN merchants m ON m.user_id = a.actor_user_id "
+        "WHERE a.target_type = 'dish' AND a.result = 'success' "
+        "AND a.action IN ('merchant.dish.create', 'merchant.dish.update', 'merchant.dish.delete')"
+    ):
+        if action == "merchant.dish.create":
+            created[dish_id] = store_id
+        elif store_id is not None and (
+            action == "merchant.dish.delete" or owners.get(dish_id) == store_id
+        ):
+            # 删除后从操作者恢复归属，已编辑的留存行允许改名或更换规格。
+            owners.setdefault(dish_id, store_id)
+            changed.setdefault(store_id, set()).add(dish_id)
+
+    # 连续的商家自建尾号不能用于证明种子批次已写完。
+    last_seed_id = high_water
+    while last_seed_id in created:
+        last_seed_id -= 1
+
+    def seed_key(dish: dict[str, object]) -> tuple[int, str, str]:
+        return (
+            store_ids[str(dish["store"])], str(dish["name"]),
+            str(dish.get("spec", "standard")),
+        )
+
+    extra_keys = tuple(map(seed_key, additions))
+    full = tuple(map(seed_key, _SEED_DISHES))
+    appended = tuple(map(seed_key, legacy)) + extra_keys
+
+    # V1.0～V1.2 只在缺少 dishes 标记时同事务写入整批菜品和标记。
+    # 已标记的旧库经 V1.2 启动只补店。追加布局用于识别导入的混合旧库。
+    def support(layout: tuple[tuple[int, str, str], ...]) -> int:
+        return sum(
+            (owners.get(pos) == key[0]) + (pos in present.get(key, ()))
+            for pos, key in enumerate(layout, 1) if pos not in created
+        )
+
+    layout = max((full, appended), key=support)
+    slots = {pos: key for pos, key in enumerate(layout, 1) if key in extra_keys}
+    original_slots = {
+        (key[0], pos) for pos, key in enumerate(layout, 1) if pos not in slots
+    }
+    matches = {
+        dish_id: pos for pos, key in slots.items()
+        for dish_id in present.get(key, ())
+    }
+    # 留存的自建同键菜已参与判重，仅用未改动的实际种子行定位批次。
+    anchors = {
+        dish_id: pos for dish_id, pos in matches.items()
+        if dish_id not in created and dish_id not in changed.get(owners[dish_id], ())
+    }
+    offsets = {dish_id - pos for dish_id, pos in anchors.items()}
+
+    stores_ready = all(store_ids[username] > 0 for username in _SEED_STORES)
+    # 整批识别还须逐项核对归属和业务证据，历史编号只限定批次范围。
+    if (
+        "dishes" in flags and stores_ready and len(offsets) <= 1
+        and last_seed_id >= batch_size
+    ):
+        offset = next(iter(offsets), last_seed_id - batch_size if layout is appended else 0)
+        # 原版从编号 1 核验整批，追加导入只核验原七道之后的增量。
+        if layout is full:
+            in_range = offset == 0
+            batch = enumerate(full, 1)
         else:
-            mapping[username] = int(row["id"])
-    return mapping
+            in_range = 0 <= offset <= last_seed_id - batch_size
+            batch = enumerate(extra_keys, len(legacy) + offset + 1)
+        # 每个位置均须有对应业务键或同店成功删改审计，空号不作为证据。
+        if in_range and all(
+            dish_id not in created and owners.get(dish_id) == key[0]
+            and (dish_id in present.get(key, ()) or dish_id in changed.get(key[0], ()))
+            for dish_id, key in batch
+        ):
+            return ()
+
+    # 在真实锚点之间按全店目录顺序回放。自建菜占用编号，先前已存在的
+    # 同键菜只跳过目录位置，两个游标分别推进，不按历史最大编号遍历。
+    def replay(
+        start: tuple[int, int], stop: tuple[int, int]
+    ) -> Iterator[tuple[int, int]]:
+        start_id, start_pos = start
+        stop_id, stop_pos = stop
+        step = 1 if start_pos < stop_pos else -1
+        dish_id = start_id + step
+        for pos in range(start_pos + step, stop_pos, step):
+            key = layout[pos - 1]
+            # 稀疏段从右侧真实锚点校正时，只核对该锚点所属门店。
+            if step < 0 and key[0] != owners[start_id]:
+                break
+            while dish_id in created:
+                dish_id += step
+            if (stop_id - dish_id) * step <= 0:
+                break
+            if any(
+                0 < i < dish_id and created.get(i) == key[0]
+                for i in present.get(key, ())
+            ):
+                continue
+            if (
+                pos in slots and owners.get(dish_id) == key[0]
+                and dish_id in changed.get(key[0], ())
+                and (key[0], dish_id) not in original_slots
+            ):
+                yield dish_id, pos
+            dish_id += step
+
+    # 追加布局的原七道菜固定保留。每个锚点确定下一段的编号和目录起点。
+    begin = len(legacy) if layout is appended else 0
+    left = (begin, begin)
+    end = (max(owners, default=0) + 1, batch_size + 1)
+    assigned: dict[int, int] = {}
+    for right in sorted(anchors.items()) + [end]:
+        if right[0] <= left[0] or right[1] <= left[1]:
+            continue
+        for dish_id, pos in replay(left, right):
+            assigned[dish_id] = pos
+            left = (dish_id, pos)
+        # 只校正尚未分配的区间，避免同一条审计或目录位置重复占用。
+        if right != end:
+            assigned.update(replay(right, left))
+        left = right
+
+    covered = set(present)
+    covered.update(slots[pos] for pos in assigned.values())
+
+    pending = tuple(
+        dish for dish, key in zip(additions, extra_keys)
+        if not key[0] or key not in covered
+    )
+    if not (pending and stores_ready and created and anchors and last_seed_id >= batch_size):
+        return pending
+
+    # 留存自建菜已按实际三元组计入 covered。只有成功的 merchant.dish.delete
+    # 才会在 owners 中补回已不存在的编号及其门店归属。
+    first = min(anchors)
+    live_ids = {i for ids in present.values() for i in ids}
+    prior_deletes = {
+        i: owners[i] for i in owners.keys() - live_ids
+        if len(legacy) < i < first and created.get(i) == owners[i]
+    }
+    if not prior_deletes:
+        return pending
+
+    # 导入库若保留了同店订单快照，按菜号核实历史业务键。
+    snapshots: dict[int, set[tuple[int, str, str]]] = {}
+    for i, owner, name, spec in conn.execute(
+        "SELECT DISTINCT oi.dish_id, o.store_id, oi.dish_name, oi.spec "
+        "FROM order_items oi JOIN orders o ON o.id = oi.order_id "
+        "WHERE oi.dish_id BETWEEN ? AND ?",
+        (min(prior_deletes), max(prior_deletes)),
+    ):
+        if prior_deletes.get(i) == owner:
+            snapshots.setdefault(i, set()).add((owner, name, spec))
+
+    skipped = {slots[pos] for i, pos in matches.items() if i in created and i < first}
+    for keys in snapshots.values():
+        if len(keys) == 1:
+            skipped.update(keys)
+    pending = tuple(dish for dish in pending if seed_key(dish) not in skipped)
+
+    # V1.2 对已有 dishes 标记的旧库只补店。手工导入时，
+    # 自建菜的删除审计缺少原菜名和规格，不能据此排除同店缺项。
+    return pending
 
 
 def _seed_dishes(
     conn: sqlite3.Connection,
     store_ids: dict[str, int],
     category_ids: dict[str, int],
+    dishes: tuple[dict[str, object], ...] = _SEED_DISHES,
 ) -> int:
-    inserted = 0
-    for spec in _SEED_DISHES:
-        store_id = store_ids[str(spec["store"])]
-        category_id = category_ids[str(spec["category"])]
-        name = str(spec["name"])
-        row = conn.execute(
-            "SELECT id FROM dishes WHERE store_id = ? AND name = ? AND spec = ?",
-            (store_id, name, "standard"),
-        ).fetchone()
-        if row is None:
-            created_at = now_iso()
-            conn.execute(
-                "INSERT INTO dishes (store_id, category_id, name, price, description, spec, on_sale, "
-                "created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'standard', ?, ?, ?)",
-                (
-                    store_id,
-                    category_id,
-                    name,
-                    int(spec["price"]),
-                    str(spec.get("description", "")),
-                    int(spec["on_sale"]),
-                    created_at,
-                    created_at,
-                ),
-            )
-            inserted += 1
-    return inserted
+    if not dishes:
+        return 0
+    rows = []
+    created_at = now_iso()
+    for dish in dishes:
+        store_id = store_ids[str(dish["store"])]
+        category_id = category_ids[str(dish["category"])]
+        name = str(dish["name"])
+        spec = str(dish.get("spec", "standard"))
+        rows.append((
+            store_id, category_id, name, int(dish["price"]),
+            str(dish.get("description", "")), spec, int(dish["on_sale"]),
+            created_at, created_at, store_id, name, spec,
+        ))
+    cursor = conn.executemany(
+        "INSERT INTO dishes (store_id, category_id, name, price, description, spec, on_sale, "
+        "created_at, updated_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? "
+        "WHERE NOT EXISTS ("
+        "SELECT 1 FROM dishes WHERE store_id = ? AND name = ? AND spec = ?)",
+        rows,
+    )
+    return cursor.rowcount
 
 
 def init_db(conn: sqlite3.Connection) -> dict[str, int]:
@@ -666,17 +928,16 @@ def init_db(conn: sqlite3.Connection) -> dict[str, int]:
     with transaction(conn):
         init_schema(conn)
         conn.execute("CREATE TABLE IF NOT EXISTS wp3_seed_state (name TEXT PRIMARY KEY)")
-        seeded = conn.execute(
-            "SELECT 1 FROM wp3_seed_state WHERE name = ?", ("dishes",)
-        ).fetchone()
-        _seed_user(conn, str(_SEED_ADMIN["username"]), str(_SEED_ADMIN["password"]), "admin")
-        for customer in _SEED_CUSTOMERS:
-            _seed_user(conn, str(customer["username"]), str(customer["password"]), "customer")
+        pending_dishes = _pending_dish_seeds(conn)
         category_ids = _seed_category_ids(conn)
-        store_ids = _seed_merchants(conn)
-        if seeded is None:
-            _seed_dishes(conn, store_ids, category_ids)
-            conn.execute("INSERT INTO wp3_seed_state (name) VALUES (?)", ("dishes",))
+        # 部分补菜的旧库同样沿用迁移前核实的门店归属。
+        store_ids = _seed_merchants(conn, initialized=pending_dishes != _SEED_DISHES)
+        if pending_dishes is not None:
+            _seed_dishes(conn, store_ids, category_ids, pending_dishes)
+            conn.execute(
+                "INSERT OR IGNORE INTO wp3_seed_state (name) VALUES (?), (?)",
+                ("dishes", _DISH_SEED_VERSION),
+            )
     return table_counts(conn)
 
 
