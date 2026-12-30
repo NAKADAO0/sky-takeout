@@ -79,14 +79,16 @@ def _forbidden(actor: dict[str, Any], action: str, target_id: str) -> None:
 
 def _load_order(order_id: int, actor: dict[str, Any], action: str) -> dict[str, Any]:
     """读取订单：401→404→403 严格顺序，403 前禁止任何写库。"""
-    conn = _db_module().get_connection()
-    try:
-        row = conn.execute(
-            "SELECT id, user_id, store_id, status FROM orders WHERE id = ?",
-            (order_id,),
-        ).fetchone()
-    finally:
-        conn.close()
+    row = None
+    if 0 < order_id < (1 << 63):
+        conn = _db_module().get_connection()
+        try:
+            row = conn.execute(
+                "SELECT id, user_id, store_id, status FROM orders WHERE id = ?",
+                (order_id,),
+            ).fetchone()
+        finally:
+            conn.close()
     if row is None:
         raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "detail": "订单不存在"})
     if row["user_id"] != actor.get("user_id"):
@@ -100,11 +102,22 @@ def create_order(
     actor: dict[str, Any] = Depends(get_current_actor),
     payload: dict[str, Any] = Body(default={}),
 ):
-    """下单：地址/联系方式/购物车/菜品/店铺在服务层校验，失败 400 零落库。"""
+    """显式催单独立处理，其余请求沿用原下单校验和事务。"""
+    service = _order_service()
+    remind = payload.get("action") == "remind"
     conn = _db_module().get_connection()
     try:
         with _db_module().transaction(conn):
-            return _order_service().create_order(conn, actor["user_id"], payload)
+            if remind:
+                return service.remind_order(
+                    conn, payload.get("order_id"), actor["user_id"], actor["role"]
+                )
+            return service.create_order(conn, actor["user_id"], payload)
+    except service.OrderError as exc:
+        if remind and exc.status_code == 403:
+            # 业务事务已回滚，独立记录拒绝审计。
+            _forbidden(actor, "order.remind", str(payload["order_id"]))
+        raise
     finally:
         conn.close()
 

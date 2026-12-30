@@ -166,8 +166,10 @@ def _validate_order_input(address: str, contact: str, idempotency_key: str) -> N
 def _load_cart_for_store(conn: Any, user_id: int, store_id: int) -> list[dict[str, Any]]:
     cursor = conn.execute(
         "SELECT c.id, c.dish_id, c.quantity, c.spec, d.name, d.price, d.on_sale, d.store_id, "
-        "m.enabled AS store_enabled, m.business_status "
+        "m.enabled AS store_enabled, m.business_status, "
+        "(cat.status = 'enabled' AND cat.enabled = 1) AS category_active "
         "FROM cart_items c JOIN dishes d ON d.id = c.dish_id "
+        "LEFT JOIN categories cat ON cat.id = d.category_id "
         "JOIN merchants m ON m.id = d.store_id WHERE c.user_id = ? AND c.store_id = ? ORDER BY c.id",
         (user_id, store_id),
     )
@@ -187,6 +189,8 @@ def _insert_order(conn: Any, user_id: int, payload: dict[str, Any], now: str) ->
             raise validation_error("购物车菜品不属于该店铺")
         if int(row["on_sale"]) != 1:
             raise validation_error("存在已下架菜品")
+        if not row["category_active"]:
+            raise validation_error("菜品所属分类已停用")
         if int(row["store_enabled"]) != 1:
             raise validation_error("店铺已停用")
         if row["business_status"] != "open":
@@ -320,6 +324,39 @@ def list_orders_for_owner(conn: Any, user_id: int) -> list[dict[str, Any]]:
     return results
 
 
+def remind_order(conn: Any, order_id: object, user_id: int, role: str) -> dict[str, Any]:
+    """在调用方的立即事务内核验支付和催单间隔，成功仅写入审计。"""
+    from app.audit import write_audit_log
+
+    if type(order_id) is not int or not 0 < order_id < (1 << 63):
+        raise validation_error("订单编号必须为有效正整数")
+    order = _fetch_order(conn, order_id)
+    if order is None:
+        raise not_found()
+    if int(order["user_id"]) != user_id or role != "customer":
+        raise forbidden()
+    if order["status"] not in (STATUS_PENDING_ACCEPT, STATUS_ACCEPTED, STATUS_DELIVERING):
+        raise state_error("仅已支付且未完成的订单可催单")
+    paid = conn.execute(
+        "SELECT 1 FROM payments WHERE order_id = ? AND user_id = ? "
+        "AND status = 'success' AND amount = ? LIMIT 1",
+        (order_id, user_id, order["total_amount"]),
+    ).fetchone()
+    if paid is None:
+        raise state_error("订单没有有效的成功支付记录")
+    target_id = str(order_id)
+    recent = conn.execute(
+        "SELECT 1 FROM audit_logs WHERE actor_user_id = ? AND action = 'order.remind' "
+        "AND target_type = 'order' AND target_id = ? AND result = 'success' "
+        "AND datetime(created_at) > datetime(?, '-1 minute') LIMIT 1",
+        (user_id, target_id, now_iso()),
+    ).fetchone()
+    if recent is not None:
+        raise OrderError(429, "RATE_LIMITED", "一分钟内已催过该订单，请稍后再试")
+    write_audit_log(user_id, role, "order.remind", "order", target_id, "success", conn=conn)
+    return {"id": order_id, "order_id": order_id, "status": order["status"], "reminded": True}
+
+
 def ensure_payable(order: dict[str, Any], now: datetime | None = None) -> None:
     """支付前的状态与超时判定（410 判定），不执行写库。"""
     status = str(order["status"])
@@ -409,7 +446,7 @@ def apply_transition(conn: Any, order_id: int, action: str, reason: str | None =
         raise not_found()
     if str(order["status"]) != expected:
         raise state_error()
-    cancel_reason = str(reason).strip() if action == "reject" else order.get("cancel_reason")
+    cancel_reason = reason if action == "reject" else order.get("cancel_reason")
     cursor = conn.execute(
         "UPDATE orders SET status = ?, cancel_reason = ?, updated_at = ? WHERE id = ? AND status = ?",
         (target, cancel_reason, now_iso(), order_id, expected),
