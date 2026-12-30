@@ -5,9 +5,11 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import sqlite3
-from contextlib import contextmanager, suppress
+import time
+from contextlib import contextmanager
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -149,6 +151,35 @@ def list_merchants(
     return {"items": [_row_to_merchant(row) for row in rows]}
 
 
+def _is_sqlite_lock(exc: sqlite3.OperationalError) -> bool:
+    code = getattr(exc, "sqlite_errorcode", None)
+    if code is not None:
+        return (code & 0xFF) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+    return str(exc).strip().lower().partition(":")[0] in (
+        "database is locked", "database is busy",
+        "database table is locked", "database schema is locked",
+    )
+
+
+def _audit_merchant_create_failure(admin: dict[str, Any], target_id: str) -> None:
+    for delay in (0.05, 0.1, None):
+        # 获取连接或开启事务失败时尚未写入，提交阶段异常则禁止重试。
+        uncommitted = True
+        try:
+            with _transaction() as conn:
+                uncommitted = False
+                try:
+                    _write_audit(admin, "merchant.create", "merchant", target_id, "failed", conn=conn)
+                except sqlite3.OperationalError:
+                    uncommitted = conn.in_transaction
+                    raise
+            return
+        except sqlite3.OperationalError as exc:
+            if delay is None or not uncommitted or not _is_sqlite_lock(exc):
+                raise
+            time.sleep(delay)
+
+
 @router.post("/merchants")
 def create_merchant(
     payload: MerchantCreatePayload,
@@ -203,8 +234,12 @@ def create_merchant(
             _write_audit(admin, "merchant.create", "merchant", str(merchant_id), "success", conn=conn)
     except Exception:
         # 业务事务退出后独立写入失败审计，保留原始业务异常。
-        with suppress(Exception):
-            _write_audit(admin, "merchant.create", "merchant", username or "new", "failed")
+        try:
+            _audit_merchant_create_failure(admin, username or "new")
+        except Exception as exc:
+            logging.getLogger(__name__).error(
+                "merchant.create 失败审计写入异常 (%s)", type(exc).__name__
+            )
         raise
     return merchant
 
@@ -253,12 +288,20 @@ def toggle_merchant(
     merchant_id: int,
     request: Request,
     admin: dict[str, Any] = Depends(_admin_dependency),
+    payload: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     with _transaction() as conn:
         row = conn.execute("SELECT enabled FROM merchants WHERE id = ?", (merchant_id,)).fetchone()
         if row is None:
             raise HTTPException(status_code=404, detail="NOT_FOUND")
-        new_enabled = 0 if row["enabled"] == 1 else 1
+        if payload is not None and "target_enabled" in payload:
+            new_enabled = payload["target_enabled"]
+            if type(new_enabled) is not int or new_enabled not in (0, 1):
+                raise HTTPException(status_code=400, detail="VALIDATION_ERROR")
+            if new_enabled == row["enabled"]:
+                return {"id": merchant_id, "enabled": new_enabled}
+        else:
+            new_enabled = 0 if row["enabled"] == 1 else 1
         conn.execute(
             "UPDATE merchants SET enabled = ?, updated_at = ? WHERE id = ?",
             (new_enabled, _db.now_iso(), merchant_id),
