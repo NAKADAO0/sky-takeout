@@ -67,8 +67,10 @@ def _write_audit(
     target_type: str,
     target_id: str,
     result: str,
+    *,
+    conn: sqlite3.Connection | None = None,
 ) -> None:
-    """写入审计日志（拒绝/成功均落库）。"""
+    """成功审计与业务共用事务，拒绝审计在回滚后独立写入。"""
     _audit.write_audit_log(
         actor["actor_user_id"],
         actor["actor_role"],
@@ -76,6 +78,7 @@ def _write_audit(
         target_type,
         target_id,
         result,
+        conn=conn,
     )
 
 
@@ -243,8 +246,8 @@ def patch_store(payload: StorePatchPayload, request: Request) -> dict[str, Any]:
             if cursor.rowcount == 0:
                 raise _error(404, "NOT_FOUND", "店铺不存在")
             row = tx.execute("SELECT * FROM merchants WHERE id = ?", (merchant_id,)).fetchone()
-        store = _row_to_store(row)
-        _write_audit(actor, "merchant.store.update", "merchant", str(merchant_id), "success")
+            store = _row_to_store(row)
+            _write_audit(actor, "merchant.store.update", "merchant", str(merchant_id), "success", conn=tx)
         return store
     finally:
         conn.close()
@@ -273,25 +276,26 @@ def list_dishes(request: Request) -> dict[str, Any]:
 @router.post("/merchant/dishes")
 def create_dish(payload: DishCreatePayload, request: Request) -> dict[str, Any]:
     """新增本店菜品（MERCH-02）。"""
-    actor = _merchant_actor(request)
-    merchant_id = int(actor["merchant_id"])
-
-    name = payload.name.strip()
-    if not name:
-        raise _error(400, "VALIDATION_ERROR", "菜品名称不能为空")
-    price = _require_positive_int(payload.price, "price")
-    category_id = (
-        _require_positive_int(payload.category_id, "category_id")
-        if payload.category_id is not None
-        else None
-    )
-    spec = payload.spec.strip() or "standard"
-    if payload.on_sale not in (0, 1):
-        raise _error(400, "VALIDATION_ERROR", "on_sale 仅支持 0 或 1")
-
-    conn = _conn()
-    now = _db.now_iso()
+    conn = None
     try:
+        actor = _merchant_actor(request)
+        merchant_id = int(actor["merchant_id"])
+
+        name = payload.name.strip()
+        if not name:
+            raise _error(400, "VALIDATION_ERROR", "菜品名称不能为空")
+        price = _require_positive_int(payload.price, "price")
+        category_id = (
+            _require_positive_int(payload.category_id, "category_id")
+            if payload.category_id is not None
+            else None
+        )
+        spec = payload.spec.strip() or "standard"
+        if payload.on_sale not in (0, 1):
+            raise _error(400, "VALIDATION_ERROR", "on_sale 仅支持 0 或 1")
+
+        conn = _conn()
+        now = _db.now_iso()
         with _db.transaction(conn) as tx:
             if category_id is None:
                 category = tx.execute(
@@ -309,7 +313,10 @@ def create_dish(payload: DishCreatePayload, request: Request) -> dict[str, Any]:
             cursor = tx.execute(
                 """INSERT INTO dishes
                    (store_id, category_id, name, price, description, spec, on_sale, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
+                   WHERE NOT EXISTS (
+                       SELECT 1 FROM dishes WHERE store_id = ? AND name = ? AND spec = ?
+                   )""",
                 (
                     merchant_id,
                     category_id,
@@ -320,16 +327,27 @@ def create_dish(payload: DishCreatePayload, request: Request) -> dict[str, Any]:
                     payload.on_sale,
                     now,
                     now,
+                    merchant_id,
+                    name,
+                    spec,
                 ),
             )
+            if cursor.rowcount == 0:
+                raise _error(409, "CONFLICT", "本店已存在同名同规格的菜品")
             row = tx.execute(
                 "SELECT * FROM dishes WHERE id = ?", (cursor.lastrowid,)
             ).fetchone()
-        dish = _row_to_dish(row)
-        _write_audit(actor, "merchant.dish.create", "dish", str(dish["id"]), "success")
+            dish = _row_to_dish(row)
+            _write_audit(actor, "merchant.dish.create", "dish", str(dish["id"]), "success", conn=tx)
         return dish
+    except sqlite3.OperationalError as exc:
+        message = str(exc).lower()
+        if "locked" in message or "busy" in message:
+            raise _error(409, "CONFLICT", "菜品写入冲突，请稍后重试") from exc
+        raise
     finally:
-        conn.close()
+        if conn is not None:
+            conn.close()
 
 
 @router.patch("/merchant/dishes/{dish_id}")
@@ -382,6 +400,15 @@ def patch_dish(dish_id: int, payload: DishPatchPayload, request: Request) -> dic
                 ).fetchone()
                 if category is None:
                     raise _error(404, "NOT_FOUND", "分类不存在")
+            effective_name = updates.get("name", target["name"])
+            effective_spec = updates.get("spec", target["spec"])
+            if (effective_name, effective_spec) != (target["name"], target["spec"]):
+                duplicate = tx.execute(
+                    "SELECT 1 FROM dishes WHERE store_id = ? AND name = ? AND spec = ? AND id != ? LIMIT 1",
+                    (merchant_id, effective_name, effective_spec, dish_pk),
+                ).fetchone()
+                if duplicate is not None:
+                    raise _error(409, "CONFLICT", "本店已存在同名同规格的菜品")
             cursor = tx.execute(
                 """UPDATE dishes SET name = COALESCE(?, name), price = COALESCE(?, price),
                    category_id = COALESCE(?, category_id), description = COALESCE(?, description),
@@ -402,8 +429,8 @@ def patch_dish(dish_id: int, payload: DishPatchPayload, request: Request) -> dic
             if cursor.rowcount == 0:
                 raise _error(409, "CONFLICT", "菜品状态已被其他请求变更")
             row = tx.execute("SELECT * FROM dishes WHERE id = ?", (dish_pk,)).fetchone()
-        dish = _row_to_dish(row)
-        _write_audit(actor, "merchant.dish.update", "dish", str(dish_pk), "success")
+            dish = _row_to_dish(row)
+            _write_audit(actor, "merchant.dish.update", "dish", str(dish_pk), "success", conn=tx)
         return dish
     except HTTPException:
         if denied:
@@ -435,7 +462,7 @@ def delete_dish(dish_id: int, request: Request) -> dict[str, Any]:
             )
             if cursor.rowcount == 0:
                 raise _error(409, "CONFLICT", "菜品状态已被其他请求变更")
-        _write_audit(actor, "merchant.dish.delete", "dish", str(dish_pk), "success")
+            _write_audit(actor, "merchant.dish.delete", "dish", str(dish_pk), "success", conn=tx)
         return {"id": dish_pk, "deleted": True}
     except HTTPException:
         if denied:
@@ -458,10 +485,36 @@ def list_orders(request: Request, status: str | None = None) -> dict[str, Any]:
     conn = _conn()
     try:
         rows = conn.execute(
-            "SELECT * FROM orders WHERE store_id = ? AND (? IS NULL OR status = ?) ORDER BY id DESC",
+            """SELECT o.*, r.target_id IS NOT NULL AS reminded,
+                      i.id AS item_id, i.dish_name, i.spec, i.quantity, i.unit_price_snapshot
+               FROM orders AS o
+               LEFT JOIN (
+                   SELECT DISTINCT target_id, actor_user_id
+                   FROM audit_logs
+                   WHERE action = 'order.remind' AND target_type = 'order' AND result = 'success'
+               ) AS r ON r.target_id = CAST(o.id AS TEXT) AND r.actor_user_id = o.user_id
+               LEFT JOIN order_items AS i ON i.order_id = o.id
+               WHERE o.store_id = ? AND (? IS NULL OR o.status = ?)
+               ORDER BY o.id DESC, i.id ASC""",
             (merchant_id, status_value, status_value),
-        ).fetchall()
-        return {"items": [_row_to_order(row) for row in rows]}
+        )
+        orders: dict[int, dict[str, Any]] = {}
+        for row in rows:
+            order_id = int(row["id"])
+            if order_id not in orders:
+                orders[order_id] = {
+                    **_row_to_order(row),
+                    "items": [],
+                    "reminded": bool(row["reminded"]),
+                }
+            if row["item_id"] is not None:
+                orders[order_id]["items"].append({
+                    "dish_name": row["dish_name"],
+                    "spec": row["spec"],
+                    "quantity": int(row["quantity"]),
+                    "unit_price_snapshot": int(row["unit_price_snapshot"]),
+                })
+        return {"items": list(orders.values())}
     finally:
         conn.close()
 
@@ -508,7 +561,7 @@ def transition_order(order_id: int, payload: TransitionPayload, request: Request
                 else:
                     message = exc.message
                 raise _error(exc.status_code, exc.code, message) from exc
-        _write_audit(actor, "merchant.order.transition", "order", str(order_pk), "success")
+            _write_audit(actor, "merchant.order.transition", "order", str(order_pk), "success", conn=tx)
         return result
     except HTTPException:
         if denied:
