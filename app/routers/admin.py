@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -155,26 +155,25 @@ def create_merchant(
     request: Request,
     admin: dict[str, Any] = Depends(_admin_dependency),
 ) -> dict[str, Any]:
-    store_name = payload.store_name.strip()
-    description = (payload.description or "").strip()
-    username = payload.username.strip()
-    password = payload.password
-    business_status = payload.business_status
-    review_status = payload.review_status
-    audit_target = username or "new"
-    if (
-        not store_name
-        or not username
-        or len(password) < 6
-        or business_status not in ("open", "closed")
-        or review_status not in ("approved", "pending")
-    ):
-        _write_audit(admin, "merchant.create", "merchant", audit_target, "failed")
-        raise HTTPException(status_code=400, detail="VALIDATION_ERROR")
-
-    password_hash, salt = _db.hash_password(password)
-    now = _db.now_iso()
+    username = ""
     try:
+        username = payload.username.strip()
+        store_name = payload.store_name.strip()
+        description = (payload.description or "").strip()
+        password = payload.password
+        business_status = payload.business_status
+        review_status = payload.review_status
+        if (
+            not store_name
+            or not username
+            or len(password) < 6
+            or business_status not in ("open", "closed")
+            or review_status not in ("approved", "pending")
+        ):
+            raise HTTPException(status_code=400, detail="VALIDATION_ERROR")
+
+        password_hash, salt = _db.hash_password(password)
+        now = _db.now_iso()
         with _transaction() as conn:
             duplicate = conn.execute(
                 "SELECT id FROM users WHERE username = ?", (username,)
@@ -200,11 +199,14 @@ def create_merchant(
             row = conn.execute(
                 "SELECT * FROM merchants WHERE id = ?", (merchant_id,)
             ).fetchone()
+            merchant = {**_row_to_merchant(row), "username": username}
             _write_audit(admin, "merchant.create", "merchant", str(merchant_id), "success", conn=conn)
-    except HTTPException:
-        _write_audit(admin, "merchant.create", "merchant", audit_target, "failed")
+    except Exception:
+        # 业务事务退出后独立写入失败审计，保留原始业务异常。
+        with suppress(Exception):
+            _write_audit(admin, "merchant.create", "merchant", username or "new", "failed")
         raise
-    return {**_row_to_merchant(row), "username": username}
+    return merchant
 
 
 @router.post("/merchants/{merchant_id}/review")
@@ -354,30 +356,38 @@ def admin_stats(
 ) -> dict[str, Any]:
     conn = _conn()
     try:
-        user_count = conn.execute("SELECT COUNT(*) AS c FROM users").fetchone()["c"]
-        merchant_count = conn.execute("SELECT COUNT(*) AS c FROM merchants").fetchone()["c"]
-        pending_count = conn.execute(
-            "SELECT COUNT(*) AS c FROM merchants WHERE review_status = 'pending'"
-        ).fetchone()["c"]
-        category_count = conn.execute("SELECT COUNT(*) AS c FROM categories").fetchone()["c"]
-        dish_count = conn.execute("SELECT COUNT(*) AS c FROM dishes").fetchone()["c"]
-        order_count = conn.execute("SELECT COUNT(*) AS c FROM orders").fetchone()["c"]
-        completed_row = conn.execute(
-            "SELECT COUNT(*) AS c, COALESCE(SUM(total_amount), 0) AS s FROM orders WHERE status = 'completed'"
+        # 平台指标与店铺排行使用同一读取快照，避免并发完成订单时统计不一致。
+        conn.execute("BEGIN")
+        stats = conn.execute(
+            """SELECT (SELECT COUNT(*) FROM users) AS user_count,
+                      (SELECT COUNT(*) FROM merchants) AS merchant_count,
+                      (SELECT COUNT(*) FROM merchants WHERE review_status = 'pending') AS pending_merchant_count,
+                      (SELECT COUNT(*) FROM categories) AS category_count,
+                      (SELECT COUNT(*) FROM dishes) AS dish_count,
+                      COUNT(*) AS order_count,
+                      COUNT(CASE WHEN status = 'completed' THEN 1 END) AS completed_order_count,
+                      COALESCE(SUM(CASE WHEN status = 'completed' THEN total_amount END), 0)
+                          AS completed_sales_amount,
+                      (SELECT COUNT(*) FROM audit_logs) AS audit_log_count,
+                      COUNT(CASE WHEN status = 'cancelled' THEN 1 END) AS cancelled_count,
+                      COUNT(CASE WHEN status = 'pending_accept' THEN 1 END) AS pending_count
+               FROM orders"""
         ).fetchone()
-        audit_count = conn.execute("SELECT COUNT(*) AS c FROM audit_logs").fetchone()["c"]
+        ranking = conn.execute(
+            """SELECT m.store_name, COUNT(*) AS completed_count,
+                      SUM(o.total_amount) AS sales_amount
+               FROM orders AS o
+               JOIN merchants AS m ON m.id = o.store_id
+               WHERE o.status = 'completed'
+               GROUP BY m.id, m.store_name
+               ORDER BY sales_amount DESC, completed_count DESC, m.id ASC"""
+        ).fetchall()
+        conn.commit()
     finally:
         conn.close()
     return {
-        "user_count": user_count,
-        "merchant_count": merchant_count,
-        "pending_merchant_count": pending_count,
-        "category_count": category_count,
-        "dish_count": dish_count,
-        "order_count": order_count,
-        "completed_order_count": completed_row["c"],
-        "completed_sales_amount": completed_row["s"],
-        "audit_log_count": audit_count,
+        **dict(stats),
+        "store_ranking": [dict(row) for row in ranking],
     }
 
 
