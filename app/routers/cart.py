@@ -327,9 +327,12 @@ def _install_cart(
             spec = _normalized_spec(item)
         key = (dish_id, spec)
         base = dish["spec"]
-        # 原车规格完整保留，旧默认及单项自定义规格沿用普通加购规则。
-        # 新增组合规格必须完整匹配当前基础规格及一个允许的口味。
-        if key not in retained and spec != base and " · " in spec:
+        # 普通加购省略 spec 时固定写入 standard，切店后仍允许恢复该默认值。
+        # 完整基础规格直接允许，原车中的组合口味也须按当前分类复核。
+        allow_legacy_single = " · " not in spec and (
+            spec == DEFAULT_SPEC or base == DEFAULT_SPEC or key in retained
+        )
+        if spec != base and not allow_legacy_single:
             sweet = any(word in dish["category_name"] for word in ("饮品", "甜品", "茶饮"))
             flavors = ("少糖", "无糖", "少冰", "去冰") if sweet else ("少辣", "免辣", "少盐", "不要葱")
             if spec not in (base + " · " + flavor for flavor in flavors):
