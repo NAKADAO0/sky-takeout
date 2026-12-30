@@ -1599,8 +1599,9 @@
       if (!dish) { throw new Error(name + ' 已下架或分类已停用，请重新选择'); }
       if (dish.price !== row.price) { throw new Error(name + ' 已调价至 ¥' + formatMoney(dish.price) + '，请重新选购'); }
       var base = dish.spec || 'standard';
-      /* 仅完整保留的实车原行可以沿用旧默认或单项自定义规格。 */
-      var legacy = row.spec.indexOf('·') < 0 && existing.has(cartStamp([row]));
+      /* standard 菜品可从快照恢复旧单项规格，其他基础规格仅兼容未变的实车原行。 */
+      var legacy = row.spec.indexOf(' · ') < 0 &&
+        (base === 'standard' || existing.has(cartStamp([row])));
       var validSpec = row.spec === base || legacy || dishFlavors(dish).some(function (flavor) {
         return row.spec === base + ' · ' + flavor;
       });
