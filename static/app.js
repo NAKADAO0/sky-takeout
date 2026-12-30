@@ -1766,12 +1766,27 @@
     var primary = items[0];
     var response;
     try {
-      response = await apiPost('/cart/items', {
+      var payload = {
         store_id: primary.store_id, dish_id: primary.dish_id,
         spec: primary.spec, quantity: primary.quantity,
         action: 'install', expected: expected, items: items,
         confirm_switch: switching && confirmSwitch === true
-      });
+      };
+      if (switching) {
+        var switched = await apiRequest('DELETE', '/cart/items/' + expected[0].id + '?switch=1', payload);
+        if (!switched || switched.deleted !== true || switched.id !== expected[0].id || !switched.installed) {
+          throw new Error('切换店铺响应无效，请核对购物车');
+        }
+        response = switched.installed;
+        var installedRows = checkedCartRows(response.items);
+        if (!sameLine(response, primary) || response.quantity !== primary.quantity ||
+            cartStamp(installedRows) !== cartStamp(items) ||
+            !installedRows.some(function (row) { return row.id === response.id && sameLine(row, primary); })) {
+          throw new Error('切换后的购物车与确认内容不一致，请核对购物车');
+        }
+      } else {
+        response = await apiPost('/cart/items', payload);
+      }
     } catch (error) {
       checkCartSession(owner, page);
       if (error.obsolete) { throw error; }
