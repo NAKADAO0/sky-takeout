@@ -13,7 +13,7 @@
 | [前端代码提交](https://github.com/NAKADAO0/sky-takeout/commit/76ed0954f25f00824718ed87e5d2d430dbe8589a) | Git 提交标题中的 `WP6` 和方括号里的修订值与记录一致。改动涉及 `static/index.html`、`static/styles.css` 和 `static/app.js`。 |
 | [合并 WP6](https://github.com/NAKADAO0/sky-takeout/commit/74e8fcd3af037accc451215ac5790ef542222c7d) · [V1.1 验收提交](https://github.com/NAKADAO0/sky-takeout/commit/6704f3570c85a308137b31f8a714a58c80ac060e) | WP6 的提交是合并记录的第二个父提交。随后 WP7、WP8 完成检查，Studio 最终验收的 `6704f35` 就是标签 `v1.1` 指向的提交。 |
 
-[交付文件清单](../PROVENANCE.json)记录五个版本的运行编号、计划编号、提交和文件摘要。文件摘要按当次 Studio 工作区导出包中受 Git 跟踪的文件计算。首页、截图和来源说明在交付后补入主分支。项目有人工决策、复核和修订记录，验证事件只对应带有工作包标记的提交。
+[交付文件清单](../PROVENANCE.json)记录五个版本的运行编号、计划编号、提交和文件摘要。清单中的 `files_sha256` 对应 Studio 原始交付包里的文件（Windows 换行 CRLF），`git_files_sha256` 对应 Git 标签中的原始文件（LF）。五版共 139 条文件记录，逐个核对后，差异仅为换行符。首页、截图和来源说明在交付后补入主分支。项目有人工决策、复核和修订记录，验证事件只对应带有工作包标记的提交。
 
 ### 在本地核对两个仓库
 
