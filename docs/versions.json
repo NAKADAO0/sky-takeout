@@ -1,0 +1,72 @@
+{
+  "v1.0": {
+    "run": "RUN-dee4024f8c5c",
+    "commit": "2d41ad1cbd161e51b445e07ac23aefc24915baac",
+    "evidence_id": "23b888691c234aa7a23c5db0fd4706c6",
+    "success": true,
+    "work_packages": 8,
+    "checks": 11,
+    "passed": 113,
+    "failed": 0,
+    "skipped": 0,
+    "coverage": 83.50137488542622,
+    "smoke_passed": 10,
+    "smoke_total": 10
+  },
+  "v1.1": {
+    "run": "RUN-c2d5df80af39",
+    "commit": "6704f3570c85a308137b31f8a714a58c80ac060e",
+    "evidence_id": "d1715fe7663c4a40a7e66a4c4904c136",
+    "success": true,
+    "work_packages": 8,
+    "checks": 11,
+    "passed": 113,
+    "failed": 0,
+    "skipped": 0,
+    "coverage": 83.50137488542622,
+    "smoke_passed": 10,
+    "smoke_total": 10
+  },
+  "v1.2": {
+    "run": "RUN-42830cad4578",
+    "commit": "57f01ebf7b66a5634dfc0e0a47603e5514d8b058",
+    "evidence_id": "fa17cbe10ac54d07bba34d238e3048ed",
+    "success": true,
+    "work_packages": 8,
+    "checks": 11,
+    "passed": 113,
+    "failed": 0,
+    "skipped": 0,
+    "coverage": 82.29213483146067,
+    "smoke_passed": 10,
+    "smoke_total": 10
+  },
+  "v1.3": {
+    "run": "RUN-8a2d819e9937",
+    "commit": "fa9621f2a8734e614723e3fc13bc4a2984a1e727",
+    "evidence_id": "62ef624f254d43d2b30edf44224d3172",
+    "success": true,
+    "work_packages": 8,
+    "checks": 11,
+    "passed": 145,
+    "failed": 0,
+    "skipped": 0,
+    "coverage": 93.40083798882682,
+    "smoke_passed": 10,
+    "smoke_total": 10
+  },
+  "v1.3.1": {
+    "run": "RUN-9910e5a09283",
+    "commit": "b51fe329f5cd0cfd8d822de6a2f9ab369f835eb2",
+    "evidence_id": "92b5fde25ae247759e6e212e90dc8c50",
+    "success": true,
+    "work_packages": 8,
+    "checks": 11,
+    "passed": 169,
+    "failed": 0,
+    "skipped": 0,
+    "coverage": 93.78310565932534,
+    "smoke_passed": 10,
+    "smoke_total": 10
+  }
+}
