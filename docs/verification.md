@@ -2,9 +2,32 @@
 
 [返回案例首页](../README.md) · [各版本数据摘要](./versions.json) · [查看 SE Studio 的工程笔记](https://github.com/NAKADAO0/SE_TeamWork/tree/main/送审/工程笔记)
 
+## 怎么核对工作流生成的代码
+
+[SE Studio](https://github.com/NAKADAO0/SE_TeamWork) 是生成平台，`sky-takeout` 是五次工作流运行交付的项目。以 V1.1 的店铺搜索和分类筛选为例，可以从 Studio 的一次运行直接查到这三个文件的改动。
+
+| 在哪里看 | 能核对什么 |
+| --- | --- |
+| [Studio 运行记录](https://github.com/NAKADAO0/SE_TeamWork/blob/main/送审/苍穹外卖/workflow-runs.json) | 搜索 `RUN-c2d5df80af39`。这次运行从 V1.0 的 `2d41ad1` 开始，前端 WP6 的任务编号是 `T-MSG-VII`。 |
+| [Studio 工作包验证记录](https://github.com/NAKADAO0/SE_TeamWork/blob/main/送审/苍穹外卖/verified-workstreams.csv) | 搜索 `76ed095`。WP6 的审查事件为 `38120`，验证事件为 `38125`。 |
+| [前端代码提交](https://github.com/NAKADAO0/sky-takeout/commit/76ed0954f25f00824718ed87e5d2d430dbe8589a) | Git 提交标题中的 `WP6` 和方括号里的修订值与记录一致。改动涉及 `static/index.html`、`static/styles.css` 和 `static/app.js`。 |
+| [合并 WP6](https://github.com/NAKADAO0/sky-takeout/commit/74e8fcd3af037accc451215ac5790ef542222c7d) · [V1.1 验收提交](https://github.com/NAKADAO0/sky-takeout/commit/6704f3570c85a308137b31f8a714a58c80ac060e) | WP6 的提交是合并记录的第二个父提交。随后 WP7、WP8 完成检查，Studio 最终验收的 `6704f35` 就是标签 `v1.1` 指向的提交。 |
+
+[交付文件清单](../PROVENANCE.json)记录五个版本的运行编号、计划编号、提交和文件摘要。文件摘要按当次 Studio 工作区导出包中受 Git 跟踪的文件计算。首页、截图和来源说明在交付后补入主分支。项目有人工决策、复核和修订记录，验证事件只对应带有工作包标记的提交。
+
+### 在本地核对两个仓库
+
+将两个仓库完整克隆到同一目录下，进入 `SE_TeamWork` 运行下面的命令。使用 Python 3.11+ 和 Git 即可，无需安装项目依赖或调用模型。
+
+```bash
+python tools/verify_sky_takeout.py ../sky-takeout
+```
+
+[核对脚本](https://github.com/NAKADAO0/SE_TeamWork/blob/main/tools/verify_sky_takeout.py)会比对五次运行、版本标签、82 条工作包验证提交、合并关系和交付文件内容。只有两个主分支的 ZIP 时，在解压后的 `SE_TeamWork-main` 目录运行 `python tools/verify_sky_takeout.py ../sky-takeout-main --snapshot`，核对导出记录和当前交付文件。
+
 ## 五次交付
 
-每行对应一次 Studio 最终集成验收。点击提交号可以查看当次合并记录。五次运行均合并 8 个工作包，通过 11 项集成检查，测试失败和跳过均为 0。表里的 10 个冒烟场景已计入测试总数。
+每行对应一次 Studio 最终集成验收。点击提交号可以查看当次合并记录。每次验收都记录了 8 个工作包的结果，其中包括从上版沿用的工作包。各版均通过 11 项集成检查，测试失败和跳过均为 0。表里的 10 个冒烟场景已计入测试总数。
 
 | 版本 | Studio 运行 | Git 提交 | 测试通过 | 综合覆盖率 | 冒烟场景 |
 | --- | --- | --- | ---: | ---: | ---: |

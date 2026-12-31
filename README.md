@@ -3,6 +3,7 @@
 <p align="center"><strong>顾客点餐 · 商家接单 · 平台管理</strong></p>
 
 <p align="center">
+  <a href="./docs/verification.md#怎么核对工作流生成的代码">工作流来源</a> ·
   <a href="#快速开始">快速开始</a> ·
   <a href="#三端试用">三端试用</a> ·
   <a href="#版本迭代">版本迭代</a> ·
@@ -10,7 +11,11 @@
   <a href="https://github.com/NAKADAO0/SE_TeamWork#送审">SE Studio 送审材料</a>
 </p>
 
-这是 [SE Studio](https://github.com/NAKADAO0/SE_TeamWork) 开发的三端外卖 Web 系统。顾客选店、下单、确认收货，商家在后厨看板接单和配送，管理员审核门店、查看已完成订单额和异常订单。支付和退款均在本地模拟。
+**苍穹外卖由第十二组自研的 [SE Studio 多智能体工作流](https://github.com/NAKADAO0/SE_TeamWork) 生成并持续迭代。** 本仓库保存工作流交付的 Web 应用、测试和原始 Git 历史。团队提供需求和项目规则，确认关键决策并参与复核。Studio 组织圆桌讨论、拆分任务，再按工作包生成、检查和合并代码。
+
+[查看五次工作流运行记录](https://github.com/NAKADAO0/SE_TeamWork/tree/main/送审/苍穹外卖) · [交付文件清单 PROVENANCE.json](./PROVENANCE.json) · [对照 Git 核验来源](./docs/verification.md#怎么核对工作流生成的代码)
+
+顾客选店、下单、确认收货，商家在后厨看板接单和配送，管理员审核门店、查看已完成订单额和异常订单。支付和退款均在本地模拟。
 
 **当前版本 [V1.3.1](https://github.com/NAKADAO0/sky-takeout/tree/v1.3.1)**　·　[169 项测试通过](./docs/verification.md)　·　[查看从 V1.0 开始的代码变化](https://github.com/NAKADAO0/sky-takeout/compare/v1.0...v1.3.1)
 
@@ -79,7 +84,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 
 ## 版本迭代
 
-五个标签指向各次 Studio 验收对应的原始提交。点击版本号看当时代码，点击最右侧链接查看本次修改。
+五个标签分别指向 SE Studio 工作流验收的原始提交。点击版本号看当时代码，点击最右侧链接查看本次修改。
 
 | 版本 | 本次交付 | 测试通过 | Git 记录 |
 | --- | --- | ---: | --- |
